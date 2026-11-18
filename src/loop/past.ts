@@ -67,11 +67,16 @@ const discover = (query: string, options: { readonly cwd: string; readonly exclu
     return [...found.values()]
   })
 
-// One root session's messages, numbered as the index numbers them. Only an id the Store lists (never a path).
+// One session's messages, numbered as the index numbers them: a root session, or `<root>/<child>` (a sub-agent's, or a
+// machine's session copy kept beside the session that delegated it). Each part must be a name the Store lists in its
+// parent's folder, and the child a session (its main.jsonl): never a path.
 const messagesOf = (id: string | undefined) =>
   Effect.gen(function* () {
     const store = yield* Store
-    if (!id || !(yield* store.list(SESSIONS)).includes(id)) return yield* Effect.fail(new Error(`no session ${id ?? "(none given)"}`))
+    const [root, child, ...rest] = id?.split("/") ?? []
+    const listed = root && !rest.length && (yield* store.list(SESSIONS)).includes(root)
+      && (child === undefined || ((yield* store.list(`${SESSIONS}/${root}`)).includes(child) && (yield* store.list(`${SESSIONS}/${root}/${child}`)).includes("main.jsonl")))
+    if (!id || !listed) return yield* Effect.fail(new Error(`no session ${id ?? "(none given)"}`))
 
     const entries = numbered(logEntries(yield* store.get(`${SESSIONS}/${id}/main.jsonl`)))
     const messages = entries.flatMap((e) => {

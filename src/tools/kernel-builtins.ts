@@ -99,7 +99,7 @@ export const layerFor = (g: Grants) => Layer.mergeAll(
     recheck: (evidence, questions) => call("recheck", { evidence, questions }) as Effect.Effect<Readonly<Record<string, string>>, Error>,
   }))] : []),
   ...(g.agents ? [Layer.succeed(Agents, Agents.of({
-    spawn: (task, options) => call("spawn", options?.tools || options?.agent || options?.detach ? { task, ...options } : task) as Effect.Effect<string, Error>,
+    spawn: (task, options) => call("spawn", options?.tools || options?.agent || options?.detach || options?.machine !== undefined ? { task, ...options } : task) as Effect.Effect<string, Error>,
     wait: (ids, seconds) => call("wait", { ids, seconds }) as Effect.Effect<Readonly<Record<string, JobView>>, Error>,
     cancel: (id) => call("cancel", id) as Effect.Effect<string, Error>,
     jobs: call("jobs") as Effect.Effect<Readonly<Record<string, { task: string; status: string }>>, Error>,
@@ -142,7 +142,12 @@ export const systemOne = (evidence: unknown, questions: Readonly<Record<string, 
 // `detach: true` (with the background agent only): it runs on after this turn, and after a restart, as a session of its
 // own; you don't wait for it, its result comes back to this session as a new turn. jobs() lists it, cancel(id) stops it.
 // At most 3 run at once per session; not with tools or agent.
-export type SpawnOptions = { readonly tools?: Partial<Grants>; readonly agent?: string; readonly detach?: boolean }
+// `machine` (with the background agent only): it runs as an agent session on that paired machine (the briefing lists them
+// and the folder names each offers), under the machine's own settings, starting in `folder`. Still a job of this turn:
+// wait gives its answer, or why it failed (the machine is away, refused it, or dropped mid-task: interrupted, never
+// resumed). Not with detach, tools or agent. Its session is kept beside this one: pastSessions({ mode: "read",
+// session: "<this session>/<child>" }).
+export type SpawnOptions = { readonly tools?: Partial<Grants>; readonly agent?: string; readonly detach?: boolean; readonly machine?: string; readonly folder?: string }
 export const spawn = (task: string, options?: SpawnOptions) => Agents.use((a) => a.spawn(task, options))
 // Up to `seconds` (default 300) for these jobs; each comes back done (with its answer), failed, cancelled or still
 // running (then wait again). A run can't finish while jobs are uncollected.

@@ -97,6 +97,23 @@ test("scroll returns the messages around a hit; read the whole session (system e
   expect(run(home, { mode: "scroll", session: "01" }, here)).rejects.toThrow(/seq/)
 })
 
+test("read and scroll take a <root>/<child> id (a machine's session copy beside its delegating session); a child not under that root, or a path, is refused", async () => {
+  const { home, here } = setup()
+  session(home, "01", here, [["user", "delegate it", 1]])
+  session(home, "02", here, [["user", "other root", 1]])
+  mkdirSync(join(home, "sessions", "01", "task-1"), { recursive: true })
+  writeFileSync(join(home, "sessions", "01", "task-1", "main.jsonl"), lines(0, [["user", "run the tests", 1], ["assistant", "laptop: 3 pass", 2], ["assistant", "done there", 3]]))
+
+  const all = await run(home, { mode: "read", session: "01/task-1" }, here)
+  expect(all.sessions[0]!.session).toBe("01/task-1")
+  expect(all.sessions[0]!.messages.map((m) => m.text)).toEqual(["run the tests", "laptop: 3 pass", "done there"])
+  const around = await run(home, { mode: "scroll", session: "01/task-1", seq: 1, window: 0 }, here)
+  expect(around.sessions[0]!.messages.map((m) => m.text)).toEqual(["laptop: 3 pass"])
+
+  for (const bad of ["02/task-1", "01/nope", "01/kernel", "01/main.jsonl", "01/task-1/..", "01/../02", "01/./task-1", "/01/task-1", "01//task-1", "01/task-1/x"])
+    expect(run(home, { mode: "read", session: bad }, here)).rejects.toThrow(/no session/)
+})
+
 test("incremental: a new entry is searchable on the next call; a deleted session's rows are dropped", async () => {
   const { home, here } = setup()
   session(home, "01", here, [["user", "alpha", 1]])
