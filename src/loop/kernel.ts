@@ -40,9 +40,9 @@ export const makeHost = (ctx: Ctx, services: Context.Context<Needs>, home = EMPT
     const child = randomUUIDv7(), where = { machine, ...(folder === undefined ? {} : { folder }) }
     yield* ctx.session.record("spawn", task, { child, ...where })
 
-    // Where the copy can be read later (R17): pastSessions takes <root>/<child>, so only from the main agent's session.
+    // Where the copy can be read later (R17): pastSessions takes <root>/<child> (a machine spawn is the main agent's only).
     const timers = Context.get(services, Timers)
-    const copy = ctx.depth === 0 ? `\n(the ${machine} session: pastSessions({ mode: "read", session: "${ctx.session.key.split("/")[1]}/${child}" }))` : ""
+    const copy = `\n(the ${machine} session: pastSessions({ mode: "read", session: "${ctx.session.key.split("/")[1]}/${child}" }))`
     return yield* runOnMachine(timers, { id: child, task, ...where, parentKey: ctx.session.key }).pipe(
       Effect.tap((reply) => ctx.session.record("result", reply, { child, machine })),
       Effect.tapError((e) => ctx.session.record("result", e.message, { child, machine, failed: true })),
@@ -90,15 +90,19 @@ export const makeHost = (ctx: Ctx, services: Context.Context<Needs>, home = EMPT
     // settings (no tools or agent to narrow), and never from a run a job or a detached sub-agent started (R17).
     // `machine` (and `folder`, one the machine offers): the task runs as an agent session on a paired machine, through the
     // host (src/loop/jobs.ts TimerService.machine), as one of this turn's jobs, so wait, cancel and the turn's end reach
-    // it. Never detached, and with the machine's own settings (no tools or agent). The kernel mints the child id: the host
+    // it. Only the main agent's, never detached, and with the machine's own settings (no tools or agent). The kernel mints the child id: the host
     // keeps the machine's session copy under it, beside this session (pastSessions reads <root>/<child>).
     spawn: (arg: unknown) => {
       const { task, tools, agent, detach, machine, folder } = typeof arg === "object" && arg !== null ? (arg as { task: string; tools?: Partial<Grants>; agent?: string; detach?: boolean; machine?: unknown; folder?: unknown }) : { task: String(arg), tools: undefined, agent: undefined, detach: false, machine: undefined, folder: undefined }
       if (ctx.depth >= ctx.config.maxDepth) return Effect.fail(`too deep for another sub-agent (depth ${ctx.depth} of ${ctx.config.maxDepth})`)
+
       if (machine !== undefined) {
         if (typeof machine !== "string" || !machine.trim() || (folder !== undefined && typeof folder !== "string")) return Effect.fail("a machine spawn takes a machine name and a folder name: spawn(task, { machine, folder })")
         if (detach || tools !== undefined || agent !== undefined) return Effect.fail("a machine spawn can't be detached or take tools or agent: it runs with the machine's own settings, as one of this turn's jobs")
+        // The host keeps the copy beside the main session only (R17): a sub-agent's key isn't one it accepts.
+        if (ctx.depth > 0) return Effect.fail("a machine spawn starts from the main agent only")
       }
+
       if (detach) {
         const timers = Context.get(services, Timers), origin = timers.origin()
         if (ctx.depth > 0 || tools !== undefined || agent !== undefined) return Effect.fail("a detached sub-agent starts from the main agent only, with its session's own settings (no tools or agent)")

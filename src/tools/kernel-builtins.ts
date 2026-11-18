@@ -142,7 +142,7 @@ export const systemOne = (evidence: unknown, questions: Readonly<Record<string, 
 // `detach: true` (with the background agent only): it runs on after this turn, and after a restart, as a session of its
 // own; you don't wait for it, its result comes back to this session as a new turn. jobs() lists it, cancel(id) stops it.
 // At most 3 run at once per session; not with tools or agent.
-// `machine` (with the background agent only): it runs as an agent session on that paired machine (the briefing lists them
+// `machine` (with the background agent, from the main agent only): it runs as an agent session on that paired machine (the briefing lists them
 // and the folder names each offers), under the machine's own settings, starting in `folder`. Still a job of this turn:
 // wait gives its answer, or why it failed (the machine is away, refused it, or dropped mid-task: interrupted, never
 // resumed). Not with detach, tools or agent. Its session is kept beside this one: pastSessions({ mode: "read",

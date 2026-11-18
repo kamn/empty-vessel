@@ -22,10 +22,10 @@ afterAll(() => { for (const path of folders) rmSync(path, { recursive: true, for
 const config = Schema.decodeUnknownSync(ConfigSchema)({})
 type Entry = { role: string; text: string; extra: Record<string, unknown> }
 
-const setup = (timers?: Partial<TimerService>) => {
+const setup = (timers?: Partial<TimerService>, depth = 0) => {
   const conversation = newConversation(), entries: Array<Entry> = []
   const session = { key: "sessions/root-1", record: (role: string, text: string, extra: Record<string, unknown> = {}) => Effect.sync(() => { entries.push({ role, text, extra }) }) }
-  const ctx = { depth: 0, config, conversation, session, spawn: (task: string) => Effect.never.pipe(Effect.as(task)) }
+  const ctx = { depth, config, conversation, session, spawn: (task: string) => Effect.never.pipe(Effect.as(task)) }
   const services = Effect.runSync(Effect.context<never>().pipe(timers ? Effect.provideService(Timers, { ...Timers.defaultValue(), ...timers }) : (e) => e))
   const h = makeHost(ctx as never, services as never)
   const call = (name: string, arg?: unknown): Promise<unknown> => Effect.runPromise(h[name]!(arg) as Effect.Effect<unknown, unknown>)
@@ -87,6 +87,16 @@ test("machine with detach, tools or agent is refused, and nothing reaches the ho
 
   for (const extra of [{ detach: true }, { tools: { shell: false } }, { agent: "reviewer" }])
     expect(await refused("spawn", { task: "t", machine: "laptop", folder: "app", ...extra })).toContain("a machine spawn can't")
+
+  expect(called).toBe(0)
+  expect(conversation.jobs.list()).toEqual({})
+})
+
+test("a sub-agent's machine spawn is refused, and nothing reaches the host", async () => {
+  let called = 0
+  const { refused, conversation } = setup({ machine: () => Effect.sync(() => { called++; return "x" }) }, 1)
+
+  expect(await refused("spawn", { task: "t", machine: "laptop", folder: "app" })).toContain("a machine spawn starts from the main agent only")
 
   expect(called).toBe(0)
   expect(conversation.jobs.list()).toEqual({})
