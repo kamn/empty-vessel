@@ -119,6 +119,41 @@ test("with the notes memory, the graph built-ins fail with what to use instead",
 })
 
 test("graph queries are harmless to run again; graph writes are journaled first", () => {
-  for (const name of ["graph.query", "graph.why", "graph.near"]) expect(effectful(name)).toBe(false)
-  for (const name of ["graph.add", "graph.link", "graph.retire"]) expect(effectful(name)).toBe(true)
+  for (const name of ["graph.query", "graph.why", "graph.near", "graph.sources", "graph.showSource"]) expect(effectful(name)).toBe(false)
+  for (const name of ["graph.add", "graph.link", "graph.retire", "graph.importSource", "graph.addSource"]) expect(effectful(name)).toBe(true)
+})
+
+type Imported = { source: { id: string; label: string; trust: string; attrs: Record<string, unknown> }; observations: Array<{ id: string; attrs: Record<string, unknown> }>; created: boolean }
+
+test("a cell imports a document as one asserted source, whatever trust it claims; the same document again gives what it gave", async () => {
+  const { call, run } = setUp()
+  const claim = await call("graph.add", { kind: "note", text: "revenue is down" }) as { id: string }
+  const lines = [{ kind: "observation", text: "revenue fell 4%" }, { kind: "observation", text: "two stores closed", source: "user", source_trust: "checked" }]
+  const doc = await call("graph.importSource", { source: { id: "doc:q3", label: "Q3 report", trust: "checked" }, observations: lines }) as Imported
+
+  expect(doc).toMatchObject({ created: true, source: { id: "doc:q3", label: "Q3 report", trust: "asserted", attrs: { origin: "user" } } })
+  expect(doc.observations.map((o) => o.attrs.origin)).toEqual(["user", "user"])
+  for (const o of doc.observations) await call("graph.link", { from: o.id, to: claim.id, type: "supports" })
+
+  const again = await call("graph.importSource", { source: { id: "doc:q3", label: "Another name" }, observations: [{ kind: "observation", text: "new" }] }) as Imported
+  expect(again.created).toBe(false)
+  expect(again.observations.map((o) => o.id).toSorted()).toEqual(doc.observations.map((o) => o.id).toSorted())
+
+  const status = await call("graph.query", { text: "revenue is down" }) as Array<{ status: string }>
+  expect(status[0]!.status).toBe("supported") // asserted: supported, never verified, from a cell
+  expect(await call("graph.showSource", "doc:q3")).toMatchObject({ observations: 2, trust: "asserted" })
+  expect((await call("graph.sources", { prefix: "doc:" }) as Array<{ id: string }>).map((s) => s.id)).toEqual(["doc:q3"])
+  expect(await run((host) => Effect.succeed([host["graph.setSourceTrust"], host["graph.retireSource"]]))).toEqual([undefined, undefined]) // the user's, not a built-in
+})
+
+test("a cell can't make or import into a reserved source, nor import lines about the user from a job", async () => {
+  const { call } = setUp()
+  for (const id of ["user", "migration", "run:user:s1", "session:abc#0"]) {
+    await expect(call("graph.importSource", { source: { id }, observations: [{ kind: "observation", text: "x" }] })).rejects.toThrow("is reserved")
+    await expect(call("graph.addSource", { id })).rejects.toThrow("is reserved")
+  }
+
+  const job = setUp(undefined, "cron")
+  await expect(job.call("graph.importSource", { source: { id: "doc:j" }, observations: [{ kind: "observation", text: "likes tea", attrs: { scope: "user" } }] })).rejects.toThrow("only from the user's own turns")
+  expect(await job.call("graph.addSource", { id: "doc:k", label: "K" })).toMatchObject({ id: "doc:k", trust: "asserted", attrs: { origin: "cron" } })
 })

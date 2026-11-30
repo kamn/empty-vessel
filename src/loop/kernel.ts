@@ -196,8 +196,11 @@ export const makeHost = (ctx: Ctx, services: Context.Context<Needs>, home = EMPT
 // memory.use = graph. From a run the user didn't start (a job, a sub-agent), a fact about the user isn't written, linked
 // to or retired, and an observation's source, trust and origin are the run's own, never what the cell gives (R26): its
 // source is run:<origin>:<session id> (each run one voice: its observations count once together), apart from the user's own (source user) and captured lines (session:…). A query sees what the
-// active agent sees (R20): shared facts and its own.
-const GRAPH_ACTIONS = ["add", "link", "retire", "query", "why", "near"] as const
+// active agent sees (R20): shared facts and its own. A cell can bring in a document as its own source (importSource,
+// addSource) but never vouch for it: its trust is asserted, the names above are refused, and changing a source's trust
+// or retiring it is the user's (not a built-in).
+const GRAPH_ACTIONS = ["add", "link", "retire", "query", "why", "near", "importSource", "addSource", "sources", "showSource"] as const
+const RESERVED_SOURCE = /^(user|migration)$|^(run|session):/
 const graphCall = (ctx: Ctx, services: Context.Context<Needs>, action: typeof GRAPH_ACTIONS[number]) => (arg: unknown) => Effect.gen(function* () {
   const gm = Context.getOption(services, GraphMemory)
   if (Option.isNone(gm)) return yield* Effect.fail(new Error(`graph.${action} needs the graph memory (memory.use = graph); this session's memory is notes: use memory.add / replace / remove`))
@@ -208,7 +211,9 @@ const graphCall = (ctx: Ctx, services: Context.Context<Needs>, action: typeof GR
 
   const result = yield* gm.value.use((ops): unknown => {
     const aboutUser = (id: unknown) => typeof id === "string" && ops.show(id)?.attrs.scope === "user"
-    const touchesUser = action === "add" ? a.attrs?.scope === "user" : action === "link" ? aboutUser(a.from) || aboutUser(a.to) : action === "retire" && aboutUser(arg)
+    const observations: ReadonlyArray<Record<string, any>> = action === "importSource" && Array.isArray(a.observations) ? a.observations : []
+    const touchesUser = action === "add" ? a.attrs?.scope === "user" : action === "link" ? aboutUser(a.from) || aboutUser(a.to) : action === "retire" ? aboutUser(arg)
+      : observations.some((o) => o?.attrs?.scope === "user")
     if (origin !== "user" && touchesUser) throw new Error("not done: facts about the user are written, linked to or retired only from the user's own turns")
 
     if (action === "add") {
@@ -221,6 +226,20 @@ const graphCall = (ctx: Ctx, services: Context.Context<Needs>, action: typeof GR
     if (action === "retire") return (ops.retire(String(arg)), `retired ${arg}`)
     if (action === "query") return ops.query({ ...a, attrs: { ...a.attrs, agent: agent === "root" ? [null] : [null, agent] } })
     if (action === "why") return ops.why(String(arg))
+    if (action === "sources") return ops.sources(a)
+    if (action === "showSource") return ops.showSource(String(arg))
+
+    if (action === "addSource" || action === "importSource") {
+      const given = (action === "addSource" ? a : a.source ?? {}) as Record<string, any>
+      const id = String(given.id ?? "")
+      if (RESERVED_SOURCE.test(id)) throw new Error(`not done: source ${JSON.stringify(id)} is reserved (user, migration, run:…, session:…); name a document, as doc:<name>`)
+
+      const source = { id, label: given.label ?? null, trust: "asserted", attrs: { ...given.attrs, origin } }
+      if (action === "addSource") return ops.addSource(source)
+      const had = ops.showSource(id) // imported before: the same document again returns what it gave, whatever this cell says of it
+      const as = had && had.observations > 0 ? { id, label: had.label, trust: had.trust, attrs: had.attrs } : source
+      return ops.importSource(as, observations.map(({ source: _s, source_trust: _t, ...o }) => ({ ...o, attrs: { ...o.attrs, origin } }) as GraphAdd))
+    }
     const { from, ...options } = a
     return ops.near(from, options as Parameters<typeof ops.near>[1])
   }).pipe(Effect.mapError((e) => new Error(e.message)))

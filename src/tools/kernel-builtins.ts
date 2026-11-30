@@ -61,7 +61,7 @@ export type PastMessage = { readonly seq: number; readonly at: string; readonly 
 export type PastSession = { readonly session: string; readonly started: string; readonly messages: ReadonlyArray<PastMessage> }
 export type PastResult = { readonly sessions: ReadonlyArray<PastSession>; readonly summary?: string; readonly truncated?: boolean }
 // The graph built-ins' arguments and results: a copy of src/base/graph-memory.ts's (the kernel can't import it). Types only.
-export type GraphAction = "add" | "link" | "retire" | "query" | "why" | "near"
+export type GraphAction = "add" | "link" | "retire" | "query" | "why" | "near" | "importSource" | "addSource" | "sources" | "showSource"
 export type GraphStatus = "unverified" | "supported" | "verified" | "contested" | "debunked"
 export type GraphTime = number | string // ms since 1970, or an ISO date
 export type GraphSummary = {
@@ -84,6 +84,11 @@ export type GraphQuery = {
 // Where a piece of evidence came from (null: a fact with no source, not an observation).
 export type GraphWhySource = { readonly id: string; readonly label: string | null; readonly trust: string | null }
 export type GraphWhy = { readonly fact: GraphSummary; readonly evidence: ReadonlyArray<{ readonly type: "supports" | "contradicts"; readonly weight: number; readonly fact: GraphSummary; readonly source: GraphWhySource | null }> }
+export type GraphSource = {
+  readonly id: string; readonly label: string | null; readonly trust: string | null; readonly attrs: Readonly<Record<string, unknown>>
+  readonly learned_at: number; readonly retired_at: number | null
+}
+export type GraphSourceAdd = { readonly id: string; readonly label?: string | null; readonly attrs?: Readonly<Record<string, unknown>> }
 export type GraphNear = { readonly by: "time" | "vector"; readonly limit?: number; readonly includeRetired?: boolean }
 type MemoryScope = "agent" | "project" | "user"
 type MemoryChange = { readonly action: "add" | "replace" | "remove"; readonly scope: MemoryScope; readonly text?: string; readonly old?: string }
@@ -215,6 +220,9 @@ export const memory = {
 // its neighbours. add: a fact (attrs.scope "project" | "agent" | "user" files it as memory does; a `source` makes it
 // an observation, the run's own source whatever is given); link: { from, to, type: "supports" | "contradicts" | "about" };
 // retire(id). Facts about the user are written, linked to or retired only from the user's own turns.
+// importSource({ id: "doc:<name>", label }, observations): a document's lines as observations under one source, which
+// counts once however many it gives; the same document again returns what it gave. Its trust is asserted (the user
+// decides more). addSource, sources({ prefix }), showSource(id): make, list, read sources.
 const graphDo = <A>(action: GraphAction, arg: unknown) => Library.use((l) => l.graph(action, arg) as Effect.Effect<A, Error>)
 export const graph = {
   add: (fact: GraphAdd) => graphDo<GraphFact>("add", fact),
@@ -223,6 +231,11 @@ export const graph = {
   query: (q: GraphQuery = {}) => graphDo<ReadonlyArray<GraphSummary>>("query", q),
   why: (id: string) => graphDo<GraphWhy | null>("why", id),
   near: (from: string | ReadonlyArray<number>, options: GraphNear) => graphDo<ReadonlyArray<GraphSummary>>("near", { from, ...options }),
+  importSource: (source: GraphSourceAdd, observations: ReadonlyArray<Omit<GraphAdd, "source" | "source_trust">>) =>
+    graphDo<{ readonly source: GraphSource; readonly observations: ReadonlyArray<GraphFact>; readonly created: boolean }>("importSource", { source, observations }),
+  addSource: (source: GraphSourceAdd) => graphDo<GraphSource>("addSource", source),
+  sources: (q: { readonly prefix?: string; readonly includeRetired?: boolean; readonly limit?: number; readonly after?: string } = {}) => graphDo<ReadonlyArray<GraphSource>>("sources", q),
+  showSource: (id: string) => graphDo<(GraphSource & { readonly observations: number }) | null>("showSource", id),
 }
 
 // pastSessions: what was said in earlier sessions (the user's messages and empty-vessel's answers), for "what did we decide
