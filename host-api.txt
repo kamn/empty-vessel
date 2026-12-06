@@ -1,4 +1,4 @@
-# empty-vessel core 0.0.27
+# empty-vessel core 0.0.28
 # Written by scripts/core-api.ts; checked by test/core-api.test.ts. Edit src/host.ts, not this.
 
 ## ActionGuardFromConfig (src/plugins/index)
@@ -87,6 +87,7 @@ declare const Config_base: Context.ServiceClass<Config, "empty-vessel/Config", {
         readonly dropBelowRate: number;
         readonly proposals: "conservative" | "eager";
     };
+    readonly name: string;
     readonly maxDepth: number;
     readonly systemOne: {
         readonly use: string;

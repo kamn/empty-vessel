@@ -133,12 +133,13 @@ const runTurn = (session: SessionHandle, input: string, depth: number, conversat
     else yield* session.record("user", input, { ...(conversation.run ? { run: conversation.run } : {}), ...(origin && origin !== "user" ? { origin } : {}) })
     conversation.inputRecorded = true
 
-    // What the loop hands System Two with every request, worked out once: the project's AGENTS.md / CLAUDE.md, then what
+    // What the loop hands System Two with every request, worked out once: its name (config name), the project's AGENTS.md / CLAUDE.md, then what
     // the host says about itself (HostBriefing), then what empty-vessel learned about the project (notes, saved checks),
     // then how to shape what it writes to the user (systemTwo.style). Every backend gets it the same way.
     if (conversation.briefing === undefined) {
-      const style = responseStyle((yield* Config).systemTwo.style)
-      const parts = [yield* projectInstructions(process.cwd()).pipe(Effect.orElseSucceed(() => "")), yield* HostBriefing, yield* briefing(process.cwd()), style]
+      const { name, systemTwo } = yield* Config
+      const style = responseStyle(systemTwo.style)
+      const parts = [name ? `Your name is ${name}.` : "", yield* projectInstructions(process.cwd()).pipe(Effect.orElseSucceed(() => "")), yield* HostBriefing, yield* briefing(process.cwd()), style]
       conversation.briefing = [...parts, conversation.instructions].filter(Boolean).join("\n\n") // an agent's instructions last
       conversation.profile = (yield* (yield* Memory).entries("user"))[0]?.replace(/^- /, "")
     }

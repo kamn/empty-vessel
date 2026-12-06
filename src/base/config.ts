@@ -49,6 +49,8 @@ export const ConfigSchema = described({
     dropBelowRate: setting(Schema.Number, "The success rate below which such a tool leaves the pool", { default: 0.2 }),
     proposals: setting(Schema.Literals(["eager", "conservative"]), "How readily System Two proposes tools: eager (whenever a general version could be used again) or conservative (only for work that will clearly come up again)", { default: "eager" }),
   }, "Adoption: candidate tools in each project's pool, offered each turn and kept or dropped by how they do"),
+  // The agent's name: told to System Two each session (src/loop/turn.ts) and shown by clients (the desktop app).
+  name: setting(Schema.String, "What the agent is called, e.g. Rahhala: System Two is told it, and the desktop app shows it; empty: empty-vessel", { default: "" }),
   maxDepth: setting(Schema.Int.pipe(Schema.check(Schema.isGreaterThanOrEqualTo(0))), "How deep sub-agents may go: 0 none, 1 children, 2 grandchildren", { default: 2 }),
   systemOne: section({
     use: setting(Schema.String, "The plugin that is System One (empty-vessel plugins list shows them; fake: fixed rules)", { default: "fake" }),

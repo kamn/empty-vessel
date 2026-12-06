@@ -1,4 +1,4 @@
-# empty-vessel core 0.0.27
+# empty-vessel core 0.0.28
 # Written by scripts/core-api.ts; checked by test/core-api.test.ts. Edit src/core.ts, not this.
 
 ## Action (src/tools/action-guard)
@@ -142,6 +142,7 @@ declare const Config_base: Context.ServiceClass<Config, "empty-vessel/Config", {
         readonly dropBelowRate: number;
         readonly proposals: "conservative" | "eager";
     };
+    readonly name: string;
     readonly maxDepth: number;
     readonly systemOne: {
         readonly use: string;
@@ -984,6 +985,7 @@ config.adoption.graduateAfter: {"type":"integer","exclusiveMinimum":0,"descripti
 config.adoption.dropAfter: {"type":"integer","exclusiveMinimum":0,"description":"Offers after which a tool that rarely helps leaves the pool","default":100}
 config.adoption.dropBelowRate: {"anyOf":[{"type":"number"},{"type":"string","enum":["Infinity","-Infinity","NaN"]}]}
 config.adoption.proposals: {"type":"string","enum":["eager","conservative"],"description":"How readily System Two proposes tools: eager (whenever a general version could be used again) or conservative (only for work that will clearly come up again)","default":"eager"}
+config.name: {"type":"string","description":"What the agent is called, e.g. Rahhala: System Two is told it, and the desktop app shows it; empty: empty-vessel","default":""}
 config.maxDepth: {"type":"integer","minimum":0,"description":"How deep sub-agents may go: 0 none, 1 children, 2 grandchildren","default":2}
 config.systemOne.use: {"type":"string","description":"The plugin that is System One (empty-vessel plugins list shows them; fake: fixed rules)","default":"fake"}
 config.systemTwo.use: {"type":"string","description":"The plugin that is System Two, or plugin:model for another of its models (claude:opus; empty-vessel plugins list shows them; fake: a stand-in reply)","default":"fake"}
