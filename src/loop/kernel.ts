@@ -1,4 +1,5 @@
 import { mkdirSync } from "node:fs"
+import { randomUUIDv7 } from "bun"
 import { Context, Effect, Option } from "effect"
 import { discoverSkills, loadSkill, saveSkill } from "../base/skills"
 import { describeFlags } from "../base/skill-scan"
@@ -9,7 +10,7 @@ import { KERNEL_PASSTHROUGH } from "../kernel/instructions-marker"
 import { applyAgent, loadAgent } from "../base/agents"
 import { type CellResult, describeCell, type HostFunctions } from "../kernel/kernel"
 import { Kernel } from "../tools/kernel-service"
-import { DETACHED, jobsRefusal, TIMER, Timers } from "./jobs"
+import { DETACHED, jobsRefusal, runOnMachine, TIMER, Timers } from "./jobs"
 import { recheck } from "./recheck"
 import type { Grants } from "../base/grants"
 import { ActiveAgent, Memory, type Scope, SCOPES } from "../base/memory"
@@ -34,6 +35,23 @@ const spawned = new WeakMap<Ctx, number>() // per turn: a turn has one Ctx
 // System Two's kernel and System One's. `services`: empty-vessel's systems, since a hook runs inside System Two's own Effect.
 // `home`: where personal skills are (saveSkill).
 export const makeHost = (ctx: Ctx, services: Context.Context<Needs>, home = EMPTY_VESSEL_HOME): HostFunctions => {
+  // A machine spawn's run: the spawn entry (with the child id) before the host is asked, a result entry after, as an
+  // in-process sub-agent's (src/loop/turn.ts spawn); a failure is recorded too, since the host's reason is the result.
+  const onMachine = (task: string, machine: string, folder: string | undefined) => Effect.gen(function* () {
+    const child = randomUUIDv7(), where = { machine, ...(folder === undefined ? {} : { folder }) }
+    yield* ctx.session.record("spawn", task, { child, ...where })
+
+    // Where the copy can be read later (R17): pastSessions takes <root>/<child> (a machine spawn is the main agent's only).
+    const timers = Context.get(services, Timers)
+    const copy = `\n(the ${machine} session: pastSessions({ mode: "read", session: "${ctx.session.key.split("/")[1]}/${child}" }))`
+    return yield* runOnMachine(timers, { id: child, task, ...where, parentKey: ctx.session.key }).pipe(
+      Effect.tap((reply) => ctx.session.record("result", reply, { child, machine })),
+      Effect.tapError((e) => ctx.session.record("result", e.message, { child, machine, failed: true })),
+      Effect.map((reply) => reply + copy),
+      Effect.mapError((e) => new Error(e.message + copy)),
+    )
+  })
+
   const host: HostFunctions = {
     skill: (arg: unknown) => Effect.gen(function* () {
       if (!has(ctx.config.kernel.tools, "read")) return yield* Effect.fail(new Error("skill requires the files read grant"))
@@ -71,9 +89,21 @@ export const makeHost = (ctx: Ctx, services: Context.Context<Needs>, home = EMPT
     // `detach`: the background agent runs it as a session of its own (src/loop/jobs.ts Timers), so it outlives this turn
     // and isn't one of its jobs; its result comes back as a new turn. Only the main agent's, with its session's own
     // settings (no tools or agent to narrow), and never from a run a job or a detached sub-agent started (R17).
+    // `machine` (and `folder`, one the machine offers): the task runs as an agent session on a paired machine, through the
+    // host (src/loop/jobs.ts TimerService.machine), as one of this turn's jobs, so wait, cancel and the turn's end reach
+    // it. Only the main agent's, never detached, and with the machine's own settings (no tools or agent). The kernel mints the child id: the host
+    // keeps the machine's session copy under it, beside this session (pastSessions reads <root>/<child>).
     spawn: (arg: unknown) => {
-      const { task, tools, agent, detach } = typeof arg === "object" && arg !== null ? (arg as { task: string; tools?: Partial<Grants>; agent?: string; detach?: boolean }) : { task: String(arg), tools: undefined, agent: undefined, detach: false }
+      const { task, tools, agent, detach, machine, folder } = typeof arg === "object" && arg !== null ? (arg as { task: string; tools?: Partial<Grants>; agent?: string; detach?: boolean; machine?: unknown; folder?: unknown }) : { task: String(arg), tools: undefined, agent: undefined, detach: false, machine: undefined, folder: undefined }
       if (ctx.depth >= ctx.config.maxDepth) return Effect.fail(`too deep for another sub-agent (depth ${ctx.depth} of ${ctx.config.maxDepth})`)
+
+      if (machine !== undefined) {
+        if (typeof machine !== "string" || !machine.trim() || (folder !== undefined && typeof folder !== "string")) return Effect.fail("a machine spawn takes a machine name and a folder name: spawn(task, { machine, folder })")
+        if (detach || tools !== undefined || agent !== undefined) return Effect.fail("a machine spawn can't be detached or take tools or agent: it runs with the machine's own settings, as one of this turn's jobs")
+        // The host keeps the copy beside the main session only (R17): a sub-agent's key isn't one it accepts.
+        if (ctx.depth > 0) return Effect.fail("a machine spawn starts from the main agent only")
+      }
+
       if (detach) {
         const timers = Context.get(services, Timers), origin = timers.origin()
         if (ctx.depth > 0 || tools !== undefined || agent !== undefined) return Effect.fail("a detached sub-agent starts from the main agent only, with its session's own settings (no tools or agent)")
@@ -88,7 +118,8 @@ export const makeHost = (ctx: Ctx, services: Context.Context<Needs>, home = EMPT
         const count = spawned.get(ctx) ?? 0
         if (count >= MAX_SPAWNS_PER_TURN) return yield* Effect.fail(`no more sub-agents this turn (${MAX_SPAWNS_PER_TURN} started): collect the ones running with wait, and do the rest in this kernel or give several items to one sub-agent`)
         spawned.set(ctx, count + 1)
-        return yield* ctx.conversation.jobs.spawn(String(task), ctx.spawn(String(task), { tools, agent: as }).pipe(Effect.provideContext(services)))
+        const run = typeof machine === "string" ? onMachine(String(task), machine, folder as string | undefined) : ctx.spawn(String(task), { tools, agent: as }).pipe(Effect.provideContext(services))
+        return yield* ctx.conversation.jobs.spawn(String(task), run)
       }).pipe(Effect.mapError((e) => (typeof e === "object" && e !== null && "message" in e ? String(e.message) : e)))
     },
     wait: (arg: unknown) => {

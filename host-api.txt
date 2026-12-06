@@ -1,4 +1,4 @@
-# empty-vessel core 0.0.28
+# empty-vessel core 0.0.29
 # Written by scripts/core-api.ts; checked by test/core-api.test.ts. Edit src/host.ts, not this.
 
 ## ActionGuardFromConfig (src/plugins/index)
@@ -227,6 +227,15 @@ export declare const localSource: (o: LocalOptions) => {
 ## logEntries (src/base/session)
 export declare const logEntries: (text: string | undefined) => Array<LogEntry>;
 
+## MachineTask (src/loop/jobs)
+export type MachineTask = {
+    readonly id: string;
+    readonly task: string;
+    readonly machine: string;
+    readonly folder?: string;
+    readonly parentKey: string;
+};
+
 ## makeMedia (src/base/media)
 export declare const makeMedia: (settings: MediaSettings, http?: Http) => {
     transcribe: (path: string) => Effect.Effect<string, MediaError, never>;
@@ -382,6 +391,19 @@ export declare const TIMER = "timer-";
 
 ## Timers (src/loop/jobs)
 export declare const Timers: Context.Reference<TimerService>;
+
+## TimerService (src/loop/jobs)
+export type TimerService = {
+    readonly origin: () => string | undefined;
+    readonly schedule: (args: unknown) => Effect.Effect<string, Error>;
+    readonly detach: (task: string) => Effect.Effect<string, Error>;
+    readonly list: Effect.Effect<Readonly<Record<string, {
+        task: string;
+        status: string;
+    }>>, Error>;
+    readonly cancel: (id: string) => Effect.Effect<string, Error>;
+    readonly machine?: (task: MachineTask) => Effect.Effect<string, Error>;
+};
 
 ## TurnReport (src/loop/signals)
 export type TurnReport = Readonly<{
