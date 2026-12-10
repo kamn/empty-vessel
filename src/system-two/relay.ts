@@ -1,7 +1,7 @@
 import { randomUUIDv7 } from "bun"
 import { rmSync } from "node:fs"
 import { Cause, Context, Effect, Fiber, Semaphore } from "effect"
-import { type CallState, callTool, type Ended, newCallState } from "./dispatch"
+import { type CallState, callTool, type Ended, type Limits, newCallState } from "./dispatch"
 import { allGranted } from "../base/grants"
 import type { Hooks } from "./systemtwo"
 import { flush, newWire, receive, send, type Wire } from "./wire"
@@ -74,10 +74,12 @@ export type ToolRelay = {
 // Serve the tools for one run, in a scope: its own socket (a random, short name: several empty-vessels and their sub-agents
 // never share one, and macOS caps a socket's path at ~104 bytes), closed and removed however the run ends, its calls
 // stopped. The calls run with the caller's context. The compiled empty-vessel has the relay built in (empty-vessel --relay).
-export const serveTools = (hooks: Hooks) =>
+// `limits`: what the CLI caps the run at, shown to System Two with each tool result.
+export const serveTools = (hooks: Hooks, limits?: Limits) =>
   Effect.gen(function* () {
     const socket = `/tmp/empty-vessel-${randomUUIDv7().slice(-12)}.sock`
     const run = newRun(hooks.stash)
+    run.limits = limits
     const context = yield* Effect.context<never>()
     yield* Effect.acquireRelease(
       Effect.sync(() => serve(socket, hooks, run, context)),

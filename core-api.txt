@@ -1,4 +1,4 @@
-# empty-vessel core 0.0.29
+# empty-vessel core 0.0.30
 # Written by scripts/core-api.ts; checked by test/core-api.test.ts. Edit src/core.ts, not this.
 
 ## Action (src/tools/action-guard)
@@ -61,6 +61,8 @@ export type CallState = {
     readonly now: () => number;
     readonly failed: Array<string>;
     readonly lessons: Set<string>;
+    readonly started: number;
+    limits?: Limits;
 };
 
 ## callTool (src/system-two/dispatch)
@@ -721,7 +723,7 @@ export declare const retryIfTemporary: <A, E, R>(call: Effect.Effect<A, E, R>, t
 export type Scope = "agent" | "project" | "user";
 
 ## serveTools (src/system-two/relay)
-export declare const serveTools: (hooks: Hooks) => Effect.Effect<{
+export declare const serveTools: (hooks: Hooks, limits?: Limits) => Effect.Effect<{
     server: string;
     mcpConfig: {
         mcpServers: {
@@ -741,6 +743,7 @@ export declare const serveTools: (hooks: Hooks) => Effect.Effect<{
     ended: () => Ended | undefined;
     busy: () => boolean;
 }, never, Scope>;
+// names types the core doesn't export: Limits
 
 ## SessionEntry (src/base/session)
 export type SessionEntry = {

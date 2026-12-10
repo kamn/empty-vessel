@@ -229,7 +229,7 @@ export const makeClaudeSystemTwo = (model?: string, maxRounds = 30, reasoning?: 
   // (answered, failed, or stopped by Ctrl+C).
   ask: (prompt, hooks = {}) =>
     Effect.scoped(Effect.gen(function* () {
-      const relay = yield* serveTools(hooks)
+      const relay = yield* serveTools(hooks, { maxRounds, limitMs: Duration.toMillis(Duration.fromInputUnsafe(limit)) })
       const context = yield* Effect.context<never>()
       // Claude's thoughts as they come, shown like Codex's: the first line, the rest to unfold.
       // Its web searches and page reads, shown as Codex's are.
