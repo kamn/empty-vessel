@@ -22,9 +22,13 @@ export type Ended = { readonly answer: string; readonly done: boolean; readonly 
 // guess was wrong once), the full text of what it shortened, by id, and when the user last heard from it (the run's
 // start, then each tell_user or progress reminder), by `now` (a clock tests can set).
 // `failed`: this run's commands that failed, and `lessons`: the setup lessons already suggested (lessonNote).
-export type CallState = { pruning: boolean; readonly stash: Map<string, string>; told: number; readonly now: () => number; readonly failed: Array<string>; readonly lessons: Set<string> }
+// `started`: when the run began. `limits`: what the backend caps the run at, shown to System Two with every tool result
+// (limitsNote); none: nothing shown.
+export type CallState = { pruning: boolean; readonly stash: Map<string, string>; told: number; readonly now: () => number; readonly failed: Array<string>; readonly lessons: Set<string>; readonly started: number; limits?: Limits }
+// `round` (1-based) and `size` (the last request's input tokens) only where the backend runs the request loop itself.
+export type Limits = { round?: number; maxRounds?: number; limitMs?: number; size?: number }
 
-export const newCallState = (stash: Map<string, string> = new Map(), now = Date.now): CallState => ({ pruning: true, stash, told: now(), now, failed: [], lessons: new Set() })
+export const newCallState = (stash: Map<string, string> = new Map(), now = Date.now): CallState => ({ pruning: true, stash, told: now(), now, failed: [], lessons: new Set(), started: now() })
 
 // The tools System Two is given, for any backend to present its own way (Codex: function definitions; claude -p: an
 // MCP server's tool list): each one's name, what System Two is told about it, and its arguments as JSON schema. The
@@ -195,7 +199,7 @@ export const callTool = (name: string, parsed: unknown, hooks: Hooks, state: Cal
     const said = hooks.inbox ? yield* hooks.inbox : []
     const scope = hooks.scope ? yield* hooks.scope() : undefined
     const lesson = yield* lessonNote(name, parsed, result.output, hooks, state)
-    const notes = [fromUser(said), scope, lesson, progressReminder(hooks, state)].filter(Boolean)
+    const notes = [fromUser(said), scope, lesson, progressReminder(hooks, state), limitsNote(state)].filter(Boolean)
     if (notes.length) yield* Effect.logDebug(`system two notes ${JSON.stringify({ tool: name, notes })}`)
     return { output: [output, ...notes].join("\n\n") }
   })
@@ -238,6 +242,24 @@ const lessonNote = (name: string, parsed: any, output: string, hooks: Hooks, sta
     if (!fresh.length) return undefined
     return `That looks like a setup lesson (a command failed, then this one passed with ${fresh.join(" ")}): keep it now with memory.add("project", "…"), one short line, so later sessions don't find it out again; skip it only if it was specific to this task.`
   })
+
+// The run's limits as System Two sees them, so it can pace itself instead of hitting a wall it can't see (Anthropic,
+// "Unhobbling agent harnesses": a hidden budget ends work early; a visible one doesn't). Near the last round, a warning:
+// that round has no tools.
+export const limitsNote = (state: CallState) => {
+  const l = state.limits
+  if (!l) return undefined
+
+  const minutes = Math.floor((state.now() - state.started) / 60_000)
+  const left = l.round && l.maxRounds ? l.maxRounds - l.round : undefined
+  const parts = [
+    l.maxRounds && (l.round ? `round ${l.round} of ${l.maxRounds}` : `up to ${l.maxRounds} rounds`),
+    l.limitMs ? `${minutes} of ${Math.round(l.limitMs / 60_000)} minutes used` : `${minutes} min into this run`,
+    l.size && `context ~${Math.round(l.size / 1000)}k tokens`,
+  ].filter(Boolean)
+  const warn = left !== undefined && left <= 3 ? ` ${left <= 1 ? "Next round has no tools: answer then." : `${left} rounds left; the last has no tools.`}` : ""
+  return `[Limits: ${parts.join(" · ")}.${warn}]`
+}
 
 const progressReminder = (hooks: Hooks, state: CallState) => {
   if (!hooks.progressEveryMs || state.now() - state.told < hooks.progressEveryMs) return undefined
