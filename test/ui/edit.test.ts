@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test"
-import { backspace, beforeCursor, deleteAfter, deleteToEnd, deleteWord, type Draft, end, home, insert, left, lineDown, lineUp, right, wordLeft, wordRight } from "../../src/ui/tui/edit"
+import { backspace, beforeCursor, chars, deleteAfter, deleteToEnd, deleteWord, type Draft, end, home, insert, left, lineDown, lineUp, right, wordLeft, wordRight } from "../../src/ui/tui/edit"
 
 // "|" marks the cursor, to write drafts and check them at a glance.
-const d = (s: string): Draft => ({ input: s.replace("|", ""), after: Array.from(s).length - 1 - Array.from(s).indexOf("|") })
-const show = (x: Draft | undefined) => (x ? `${beforeCursor(x)}|${Array.from(x.input).slice(Array.from(x.input).length - x.after).join("")}` : undefined)
+const d = (s: string): Draft => ({ input: s.replace("|", ""), after: chars(s).length - 1 - chars(s).indexOf("|") })
+const show = (x: Draft | undefined) => (x ? `${beforeCursor(x)}|${chars(x.input).slice(chars(x.input).length - x.after).join("")}` : undefined)
 
 test("moving and typing in the middle", () => {
   expect(show(insert(d("helo|"), "!"))).toBe("helo!|")
@@ -37,6 +37,20 @@ test("lines: Home / End, Ctrl+K, and Up / Down between lines (undefined at the e
   expect(lineDown(d("first\nsec|ond"))).toBeUndefined()
 })
 
+test.each(["\r\n", "\n"])("line editing recognizes %j without changing line endings", (newline) => {
+  const draft = d(`first line${newline}sec|ond${newline}third`)
+  expect(show(home(draft))).toBe(`first line${newline}|second${newline}third`)
+  expect(show(end(draft))).toBe(`first line${newline}second|${newline}third`)
+  expect(show(deleteToEnd(draft))).toBe(`first line${newline}sec|${newline}third`)
+  expect(show(deleteToEnd(d(`a|${newline}b`)))).toBe("a|b")
+  expect(show(lineUp(draft))).toBe(`fir|st line${newline}second${newline}third`)
+  expect(show(lineDown(draft))).toBe(`first line${newline}second${newline}thi|rd`)
+  expect(show(lineDown(d(`abc|${newline}x`)))).toBe(`abc${newline}x|`)
+  expect(show(lineUp(d(`x${newline}abc|`)))).toBe(`x|${newline}abc`)
+  expect(lineUp(d(`fi|rst${newline}second`))).toBeUndefined()
+  expect(lineDown(d(`first${newline}sec|ond`))).toBeUndefined()
+})
+
 test("backspace takes a text label as a whole", () => {
   expect(show(backspace(d("explain [Text #1]|")))).toBe("explain |")
   expect(show(backspace(d("[Text #12]| next")))).toBe("| next")
@@ -56,4 +70,21 @@ test("emoji made of several code points are one character: Backspace takes them 
     expect(left({ input: `a${emoji}`, after: 0 })).toEqual({ input: `a${emoji}`, after: 1 })
     expect(insert(left({ input: `a${emoji}`, after: 0 }), "b")).toEqual({ input: `ab${emoji}`, after: 1 })
   }
+})
+
+test("mixed line endings and emoji keep grapheme columns", () => {
+  const draft = d("👍🏽a\r\n🙂|b\nz")
+  expect(show(home(draft))).toBe("👍🏽a\r\n|🙂b\nz")
+  expect(show(end(draft))).toBe("👍🏽a\r\n🙂b|\nz")
+  expect(show(lineUp(draft))).toBe("👍🏽|a\r\n🙂b\nz")
+  expect(show(lineDown(draft))).toBe("👍🏽a\r\n🙂b\nz|")
+  expect(show(deleteToEnd(draft))).toBe("👍🏽a\r\n🙂|\nz")
+})
+
+test("CRLF empty lines and trailing line breaks", () => {
+  expect(show(lineDown(d("a|\r\n\r\nb")))).toBe("a\r\n|\r\nb")
+  expect(show(lineUp(d("a\r\n\r\nb|")))).toBe("a\r\n|\r\nb")
+  expect(show(deleteToEnd(d("a\r\n|\r\nb")))).toBe("a\r\n|b")
+  expect(show(lineDown(d("a|\r\n")))).toBe("a\r\n|")
+  expect(lineDown(d("a\r\n|"))).toBeUndefined()
 })
