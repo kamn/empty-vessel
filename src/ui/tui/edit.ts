@@ -47,14 +47,17 @@ export const wordRight = (d: Draft) => {
 // Ctrl+W: the word before the cursor (and the spaces after it).
 export const deleteWord = (d: Draft) => { const moved = wordLeft(d); const at = chars(d.input).length - moved.after; const { before, rest } = split(d); return join(before.slice(0, at), rest) }
 
+// Intl.Segmenter keeps CRLF together as one grapheme, just like a single LF.
+const isLineBreak = (c: string | undefined) => c === "\n" || c === "\r\n"
+
 // The cursor's line: where it starts and ends (as positions in the text), and the cursor's column in it.
 const lineAt = (d: Draft) => {
   const all = chars(d.input)
   const at = all.length - Math.min(d.after, all.length)
   let start = at
-  while (start > 0 && all[start - 1] !== "\n") start--
+  while (start > 0 && !isLineBreak(all[start - 1])) start--
   let end = at
-  while (end < all.length && all[end] !== "\n") end++
+  while (end < all.length && !isLineBreak(all[end])) end++
   return { all, at, start, end, col: at - start }
 }
 export const home = (d: Draft) => { const l = lineAt(d); return { ...d, after: l.all.length - l.start } }
@@ -71,14 +74,14 @@ export const lineUp = (d: Draft): Draft | undefined => {
   const l = lineAt(d)
   if (l.start === 0) return undefined
   let prevStart = l.start - 1
-  while (prevStart > 0 && l.all[prevStart - 1] !== "\n") prevStart--
+  while (prevStart > 0 && !isLineBreak(l.all[prevStart - 1])) prevStart--
   return { ...d, after: l.all.length - Math.min(prevStart + l.col, l.start - 1) }
 }
 export const lineDown = (d: Draft): Draft | undefined => {
   const l = lineAt(d)
   if (l.end === l.all.length) return undefined
   let nextEnd = l.end + 1
-  while (nextEnd < l.all.length && l.all[nextEnd] !== "\n") nextEnd++
+  while (nextEnd < l.all.length && !isLineBreak(l.all[nextEnd])) nextEnd++
   return { ...d, after: l.all.length - Math.min(l.end + 1 + l.col, nextEnd) }
 }
 
