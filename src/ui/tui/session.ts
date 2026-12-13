@@ -86,8 +86,10 @@ const replay = (dir: string, initial: Model): Model => {
     if (!object(entry) || !string(entry.text)) continue
 
     if (entry.role === "user" || entry.role === "assistant" || entry.role === "steer") {
-      printed.push({ kind: entry.role === "assistant" ? "reply" : "user", text: entry.text })
-      if (entry.role === "user") history.push(entry.text)
+      // Messages from other clients can carry CRLF; the draft, its editing and the renderer only know \n.
+      const text = entry.text.replace(/\r\n?/g, "\n")
+      printed.push({ kind: entry.role === "assistant" ? "reply" : "user", text })
+      if (entry.role === "user") history.push(text)
       continue
     }
 

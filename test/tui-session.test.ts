@@ -179,3 +179,11 @@ test("resume uses today's completion catalog, including snapshots made before au
   writeFileSync(join(dir, "tui-view.json"), JSON.stringify(snapshot))
   expect(loadView(dir, initial)).toEqual(restored)
 })
+
+test("replayed messages with CRLF come back with \\n, so recalled drafts edit and render as lines", () => {
+  const dir = directory()
+  log(dir, [{ role: "user", text: "first\r\nsecond" }, { role: "assistant", text: "a\r\nb" }])
+  const view = loadView(dir, init("status"))
+  expect(view.history).toEqual(["first\nsecond"])
+  expect(view.printed.filter((p) => p.kind !== "banner").map((p) => p.text)).toEqual(["first\nsecond", "a\nb"])
+})
