@@ -8,7 +8,10 @@ export type JobStatus = "queued" | "running" | "done" | "failed" | "cancelled"
 type Job = { readonly id: string; readonly task: string; status: JobStatus; answer?: string; collected: boolean; fiber?: Fiber.Fiber<void, never> }
 export type JobView = { readonly status: JobStatus; readonly answer?: string }
 
-const AT_ONCE = 4 // sub-agents running at the same time; ponytail: fixed. The total per turn: MAX_SPAWNS_PER_TURN (src/loop/kernel.ts)
+// Sub-agents running at the same time; ponytail: fixed. The total per turn: MAX_SPAWNS_PER_TURN (src/loop/kernel.ts).
+// ponytail: a machine spawn (TimerService.machine) holds one of these slots for its whole remote run, though it uses
+// nothing here but a wait; give remote jobs their own count if delegating crowds out local sub-agents.
+const AT_ONCE = 4
 
 export const makeJobs = () => {
   const all = new Map<string, Job>()
@@ -86,14 +89,23 @@ export type Jobs = ReturnType<typeof makeJobs>
 // this turn belongs to; a run that began in a job (cron) or a detached sub-agent can't schedule or detach more (R17).
 // The worker the agent starts provides this; without it (the plain TUI, -p) there are neither.
 const NO_AGENT = "schedule needs the background agent (empty-vessel-agent): this session runs without it, so nothing could run at that time"
+const NO_MACHINE = "machines aren't available here: this session runs without the background agent (empty-vessel-agent) and its paired machines; do the work here"
 const NO_DETACH = "spawn({ detach: true }) needs the background agent (empty-vessel-agent): this session runs without it, so nothing could outlive this turn; use spawn and wait"
+// A task for a paired machine (spawn(task, { machine, folder })): `id` is the child session id the kernel minted (the host
+// keeps the machine's session copy at <parentKey>/<id>), `folder` one of the folder names that machine offers, `parentKey`
+// the delegating session's key. Succeeds with the machine session's final answer; fails with why (away, refused, dropped).
+export type MachineTask = { readonly id: string; readonly task: string; readonly machine: string; readonly folder?: string; readonly parentKey: string }
 export type TimerService = {
   readonly origin: () => string | undefined
   readonly schedule: (args: unknown) => Effect.Effect<string, Error>
   readonly detach: (task: string) => Effect.Effect<string, Error>
   readonly list: Effect.Effect<Readonly<Record<string, { task: string; status: string }>>, Error>
   readonly cancel: (id: string) => Effect.Effect<string, Error>
+  // Runs a task on a paired machine; interrupting it stops the remote task. Optional: a host without machines leaves it out.
+  readonly machine?: (task: MachineTask) => Effect.Effect<string, Error>
 }
+// The host's machine op, or a failure saying there are no machines here.
+export const runOnMachine = (timers: TimerService, task: MachineTask) => timers.machine ? timers.machine(task) : Effect.fail(new Error(NO_MACHINE))
 // Why a run `origin` names can't `verb` (start more jobs), or undefined when it can (R17).
 export const jobsRefusal = (origin: string | undefined, verb: string) =>
   origin === "cron" || origin === "subagent" ? `can't ${verb} from a run a ${origin === "cron" ? "scheduled job" : "detached sub-agent"} started: jobs can't make more jobs` : undefined

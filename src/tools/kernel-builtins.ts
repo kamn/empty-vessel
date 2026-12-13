@@ -49,6 +49,7 @@ export class Library extends Context.Service<Library, {
   readonly memory: (change: MemoryChange) => Effect.Effect<string, Error>
   readonly pastSessions: (args: PastArgs) => Effect.Effect<PastResult, Error>
   readonly saveSkill: (edit: SkillEdit) => Effect.Effect<string, Error>
+  readonly graph: (action: GraphAction, arg: unknown) => Effect.Effect<unknown, Error>
 }>()("empty-vessel/Library") {}
 export type SkillEdit = { readonly name: string; readonly content: string } | { readonly name: string; readonly old: string; readonly new: string }
 // pastSessions' arguments and result (src/loop/past.ts, which uses these). Types only: cells' scope lists value exports.
@@ -59,6 +60,36 @@ export type PastArgs = {
 export type PastMessage = { readonly seq: number; readonly at: string; readonly role: "user" | "assistant" | "system"; readonly text: string }
 export type PastSession = { readonly session: string; readonly started: string; readonly messages: ReadonlyArray<PastMessage> }
 export type PastResult = { readonly sessions: ReadonlyArray<PastSession>; readonly summary?: string; readonly truncated?: boolean }
+// The graph built-ins' arguments and results: a copy of src/base/graph-memory.ts's (the kernel can't import it). Types only.
+export type GraphAction = "add" | "link" | "retire" | "query" | "why" | "near" | "importSource" | "addSource" | "sources" | "showSource"
+export type GraphStatus = "unverified" | "supported" | "verified" | "contested" | "debunked"
+export type GraphTime = number | string // ms since 1970, or an ISO date
+export type GraphSummary = {
+  readonly id: string; readonly kind: string; readonly text: string; readonly status: GraphStatus; readonly evidence: number; readonly usefulness: number
+  readonly valid_from: number | null; readonly valid_until: number | null
+}
+export type GraphFact = Omit<GraphSummary, "evidence" | "usefulness"> & {
+  readonly attrs: Readonly<Record<string, unknown>>; readonly learned_at: number; readonly retired_at: number | null; readonly source: string | null; readonly source_trust: string | null
+}
+export type GraphAdd = {
+  readonly kind: string; readonly text: string; readonly attrs?: Readonly<Record<string, unknown>>; readonly valid_from?: GraphTime | null; readonly valid_until?: GraphTime | null
+  readonly source?: string; readonly source_trust?: string; readonly vector?: ReadonlyArray<number>
+}
+export type GraphLink = { readonly from: string; readonly to: string; readonly type: string; readonly weight?: number; readonly attrs?: Readonly<Record<string, unknown>> }
+type GraphAttr = string | number | boolean | null
+export type GraphQuery = {
+  readonly text?: string; readonly kind?: string; readonly attrs?: Readonly<Record<string, GraphAttr | ReadonlyArray<GraphAttr>>>; readonly status?: GraphStatus | ReadonlyArray<GraphStatus>
+  readonly about?: string; readonly at?: GraphTime; readonly includeRetired?: boolean; readonly limit?: number
+}
+// Where a piece of evidence came from (null: a fact with no source, not an observation).
+export type GraphWhySource = { readonly id: string; readonly label: string | null; readonly trust: string | null }
+export type GraphWhy = { readonly fact: GraphSummary; readonly evidence: ReadonlyArray<{ readonly type: "supports" | "contradicts"; readonly weight: number; readonly fact: GraphSummary; readonly source: GraphWhySource | null }> }
+export type GraphSource = {
+  readonly id: string; readonly label: string | null; readonly trust: string | null; readonly attrs: Readonly<Record<string, unknown>>
+  readonly learned_at: number; readonly retired_at: number | null
+}
+export type GraphSourceAdd = { readonly id: string; readonly label?: string | null; readonly attrs?: Readonly<Record<string, unknown>> }
+export type GraphNear = { readonly by: "time" | "vector"; readonly limit?: number; readonly includeRetired?: boolean }
 type MemoryScope = "agent" | "project" | "user"
 type MemoryChange = { readonly action: "add" | "replace" | "remove"; readonly scope: MemoryScope; readonly text?: string; readonly old?: string }
 export class Media extends Context.Service<Media, { readonly image: (prompt: string) => Effect.Effect<string, Error> }>()("empty-vessel/Media") {}
@@ -99,7 +130,7 @@ export const layerFor = (g: Grants) => Layer.mergeAll(
     recheck: (evidence, questions) => call("recheck", { evidence, questions }) as Effect.Effect<Readonly<Record<string, string>>, Error>,
   }))] : []),
   ...(g.agents ? [Layer.succeed(Agents, Agents.of({
-    spawn: (task, options) => call("spawn", options?.tools || options?.agent || options?.detach ? { task, ...options } : task) as Effect.Effect<string, Error>,
+    spawn: (task, options) => call("spawn", options?.tools || options?.agent || options?.detach || options?.machine !== undefined ? { task, ...options } : task) as Effect.Effect<string, Error>,
     wait: (ids, seconds) => call("wait", { ids, seconds }) as Effect.Effect<Readonly<Record<string, JobView>>, Error>,
     cancel: (id) => call("cancel", id) as Effect.Effect<string, Error>,
     jobs: call("jobs") as Effect.Effect<Readonly<Record<string, { task: string; status: string }>>, Error>,
@@ -112,6 +143,7 @@ export const layerFor = (g: Grants) => Layer.mergeAll(
     memory: (change) => call("memory", change) as Effect.Effect<string, Error>,
     pastSessions: (args) => call("pastSessions", args) as Effect.Effect<PastResult, Error>,
     saveSkill: (edit) => call("saveSkill", edit) as Effect.Effect<string, Error>,
+    graph: (action, arg) => call(`graph.${action}`, arg),
   }))] : []),
   ...(g.media ? [Layer.succeed(Media, Media.of({ image: (prompt) => call("image", prompt) as Effect.Effect<string, Error> }))] : []),
 ) as Layer.Layer<Files | Shell | SystemOne | Agents | Library | Media | Time | Random> // only what's granted, in fact: cells see the rest missing
@@ -142,7 +174,12 @@ export const systemOne = (evidence: unknown, questions: Readonly<Record<string, 
 // `detach: true` (with the background agent only): it runs on after this turn, and after a restart, as a session of its
 // own; you don't wait for it, its result comes back to this session as a new turn. jobs() lists it, cancel(id) stops it.
 // At most 3 run at once per session; not with tools or agent.
-export type SpawnOptions = { readonly tools?: Partial<Grants>; readonly agent?: string; readonly detach?: boolean }
+// `machine` (with the background agent, from the main agent only): it runs as an agent session on that paired machine (the briefing lists them
+// and the folder names each offers), under the machine's own settings, starting in `folder`. Still a job of this turn:
+// wait gives its answer, or why it failed (the machine is away, refused it, or dropped mid-task: interrupted, never
+// resumed). Not with detach, tools or agent. Its session is kept beside this one: pastSessions({ mode: "read",
+// session: "<this session>/<child>" }).
+export type SpawnOptions = { readonly tools?: Partial<Grants>; readonly agent?: string; readonly detach?: boolean; readonly machine?: string; readonly folder?: string }
 export const spawn = (task: string, options?: SpawnOptions) => Agents.use((a) => a.spawn(task, options))
 // Up to `seconds` (default 300) for these jobs; each comes back done (with its answer), failed, cancelled or still
 // running (then wait again). A run can't finish while jobs are uncollected.
@@ -180,6 +217,30 @@ export const memory = {
   add: (scope: MemoryScope, text: string) => Library.use((l) => l.memory({ action: "add", scope, text })),
   replace: (scope: MemoryScope, old: string, text: string) => Library.use((l) => l.memory({ action: "replace", scope, old, text })),
   remove: (scope: MemoryScope, old: string) => Library.use((l) => l.memory({ action: "remove", scope, old })),
+}
+
+// graph: the memory graph, with memory.use = graph (otherwise each fails, saying so). Facts know when they were true
+// (valid_from, valid_until), how sure empty-vessel is (status, from their evidence) and how useful they've been.
+// query: facts true now (or `at`) as summaries; why(id): the fact and one level of its evidence; near(id, { by: "time" }):
+// its neighbours. add: a fact (attrs.scope "project" | "agent" | "user" files it as memory does; a `source` makes it
+// an observation, the run's own source whatever is given); link: { from, to, type: "supports" | "contradicts" | "about" };
+// retire(id). Facts about the user are written, linked to or retired only from the user's own turns.
+// importSource({ id: "doc:<name>", label }, observations): a document's lines as observations under one source, which
+// counts once however many it gives; the same document again returns what it gave. Its trust is asserted (the user
+// decides more). addSource, sources({ prefix }), showSource(id): make, list, read sources.
+const graphDo = <A>(action: GraphAction, arg: unknown) => Library.use((l) => l.graph(action, arg) as Effect.Effect<A, Error>)
+export const graph = {
+  add: (fact: GraphAdd) => graphDo<GraphFact>("add", fact),
+  link: (link: GraphLink) => graphDo<GraphLink & { readonly id: string; readonly weight: number; readonly learned_at: number }>("link", link),
+  retire: (id: string) => graphDo<string>("retire", id),
+  query: (q: GraphQuery = {}) => graphDo<ReadonlyArray<GraphSummary>>("query", q),
+  why: (id: string) => graphDo<GraphWhy | null>("why", id),
+  near: (from: string | ReadonlyArray<number>, options: GraphNear) => graphDo<ReadonlyArray<GraphSummary>>("near", { from, ...options }),
+  importSource: (source: GraphSourceAdd, observations: ReadonlyArray<Omit<GraphAdd, "source" | "source_trust">>) =>
+    graphDo<{ readonly source: GraphSource; readonly observations: ReadonlyArray<GraphFact>; readonly created: boolean }>("importSource", { source, observations }),
+  addSource: (source: GraphSourceAdd) => graphDo<GraphSource>("addSource", source),
+  sources: (q: { readonly prefix?: string; readonly includeRetired?: boolean; readonly limit?: number; readonly after?: string } = {}) => graphDo<ReadonlyArray<GraphSource>>("sources", q),
+  showSource: (id: string) => graphDo<(GraphSource & { readonly observations: number }) | null>("showSource", id),
 }
 
 // pastSessions: what was said in earlier sessions (the user's messages and empty-vessel's answers), for "what did we decide

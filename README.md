@@ -95,6 +95,13 @@ conversation so far and the running turn's progress, and what you type steers it
 client, not the full TUI; see the agent's README. Under the agent, System Two can also set reminders and recurring jobs
 with `schedule()` (only when you ask for one; see the agent's README).
 
+Sub-agents start from a cell with `spawn(task)`. Under the agent, with a laptop paired, `spawn(task, { machine, folder })`
+runs one on that laptop instead: `machine` is its name, `folder` one of the folder names it offers. The laptop runs a full
+session with its own setup and providers, and the answer comes back as a job like any other, marked
+`[from machine <name>]`. The laptop's session is kept as a child of this one, read with
+`pastSessions({ mode: "read", session: "<root>/<child>" })`. A laptop that is away fails at once; nothing waits for it.
+Not with `detach`, `tools` or `agent`. See the agent's README (Machines).
+
 Older sessions without a saved view are reconstructed from the available session records;
 visual details that were never recorded cannot be recovered.
 

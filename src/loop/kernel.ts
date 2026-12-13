@@ -1,5 +1,6 @@
 import { mkdirSync } from "node:fs"
-import { Context, Effect } from "effect"
+import { randomUUIDv7 } from "bun"
+import { Context, Effect, Option } from "effect"
 import { discoverSkills, loadSkill, saveSkill } from "../base/skills"
 import { describeFlags } from "../base/skill-scan"
 import { EMPTY_VESSEL_HOME } from "../base/home"
@@ -9,10 +10,11 @@ import { KERNEL_PASSTHROUGH } from "../kernel/instructions-marker"
 import { applyAgent, loadAgent } from "../base/agents"
 import { type CellResult, describeCell, type HostFunctions } from "../kernel/kernel"
 import { Kernel } from "../tools/kernel-service"
-import { DETACHED, jobsRefusal, TIMER, Timers } from "./jobs"
+import { DETACHED, jobsRefusal, runOnMachine, TIMER, Timers } from "./jobs"
 import { recheck } from "./recheck"
 import type { Grants } from "../base/grants"
-import { Memory, type Scope, SCOPES } from "../base/memory"
+import { ActiveAgent, Memory, type Scope, SCOPES } from "../base/memory"
+import { attrsOf, type GraphAdd, GraphMemory } from "../base/graph-memory"
 import { type PastArgs, pastSessions } from "./past"
 import { fillParameters, helpers, systemOneTools, kernelImports, libraryDir, loadLibrary, loadPool, promote, TSC, usableWith, writeBuiltins } from "./library"
 import { record } from "./pool"
@@ -33,6 +35,23 @@ const spawned = new WeakMap<Ctx, number>() // per turn: a turn has one Ctx
 // System Two's kernel and System One's. `services`: empty-vessel's systems, since a hook runs inside System Two's own Effect.
 // `home`: where personal skills are (saveSkill).
 export const makeHost = (ctx: Ctx, services: Context.Context<Needs>, home = EMPTY_VESSEL_HOME): HostFunctions => {
+  // A machine spawn's run: the spawn entry (with the child id) before the host is asked, a result entry after, as an
+  // in-process sub-agent's (src/loop/turn.ts spawn); a failure is recorded too, since the host's reason is the result.
+  const onMachine = (task: string, machine: string, folder: string | undefined) => Effect.gen(function* () {
+    const child = randomUUIDv7(), where = { machine, ...(folder === undefined ? {} : { folder }) }
+    yield* ctx.session.record("spawn", task, { child, ...where })
+
+    // Where the copy can be read later (R17): pastSessions takes <root>/<child> (a machine spawn is the main agent's only).
+    const timers = Context.get(services, Timers)
+    const copy = `\n(the ${machine} session: pastSessions({ mode: "read", session: "${ctx.session.key.split("/")[1]}/${child}" }))`
+    return yield* runOnMachine(timers, { id: child, task, ...where, parentKey: ctx.session.key }).pipe(
+      Effect.tap((reply) => ctx.session.record("result", reply, { child, machine })),
+      Effect.tapError((e) => ctx.session.record("result", e.message, { child, machine, failed: true })),
+      Effect.map((reply) => reply + copy),
+      Effect.mapError((e) => new Error(e.message + copy)),
+    )
+  })
+
   const host: HostFunctions = {
     skill: (arg: unknown) => Effect.gen(function* () {
       if (!has(ctx.config.kernel.tools, "read")) return yield* Effect.fail(new Error("skill requires the files read grant"))
@@ -70,9 +89,21 @@ export const makeHost = (ctx: Ctx, services: Context.Context<Needs>, home = EMPT
     // `detach`: the background agent runs it as a session of its own (src/loop/jobs.ts Timers), so it outlives this turn
     // and isn't one of its jobs; its result comes back as a new turn. Only the main agent's, with its session's own
     // settings (no tools or agent to narrow), and never from a run a job or a detached sub-agent started (R17).
+    // `machine` (and `folder`, one the machine offers): the task runs as an agent session on a paired machine, through the
+    // host (src/loop/jobs.ts TimerService.machine), as one of this turn's jobs, so wait, cancel and the turn's end reach
+    // it. Only the main agent's, never detached, and with the machine's own settings (no tools or agent). The kernel mints the child id: the host
+    // keeps the machine's session copy under it, beside this session (pastSessions reads <root>/<child>).
     spawn: (arg: unknown) => {
-      const { task, tools, agent, detach } = typeof arg === "object" && arg !== null ? (arg as { task: string; tools?: Partial<Grants>; agent?: string; detach?: boolean }) : { task: String(arg), tools: undefined, agent: undefined, detach: false }
+      const { task, tools, agent, detach, machine, folder } = typeof arg === "object" && arg !== null ? (arg as { task: string; tools?: Partial<Grants>; agent?: string; detach?: boolean; machine?: unknown; folder?: unknown }) : { task: String(arg), tools: undefined, agent: undefined, detach: false, machine: undefined, folder: undefined }
       if (ctx.depth >= ctx.config.maxDepth) return Effect.fail(`too deep for another sub-agent (depth ${ctx.depth} of ${ctx.config.maxDepth})`)
+
+      if (machine !== undefined) {
+        if (typeof machine !== "string" || !machine.trim() || (folder !== undefined && typeof folder !== "string")) return Effect.fail("a machine spawn takes a machine name and a folder name: spawn(task, { machine, folder })")
+        if (detach || tools !== undefined || agent !== undefined) return Effect.fail("a machine spawn can't be detached or take tools or agent: it runs with the machine's own settings, as one of this turn's jobs")
+        // The host keeps the copy beside the main session only (R17): a sub-agent's key isn't one it accepts.
+        if (ctx.depth > 0) return Effect.fail("a machine spawn starts from the main agent only")
+      }
+
       if (detach) {
         const timers = Context.get(services, Timers), origin = timers.origin()
         if (ctx.depth > 0 || tools !== undefined || agent !== undefined) return Effect.fail("a detached sub-agent starts from the main agent only, with its session's own settings (no tools or agent)")
@@ -87,7 +118,8 @@ export const makeHost = (ctx: Ctx, services: Context.Context<Needs>, home = EMPT
         const count = spawned.get(ctx) ?? 0
         if (count >= MAX_SPAWNS_PER_TURN) return yield* Effect.fail(`no more sub-agents this turn (${MAX_SPAWNS_PER_TURN} started): collect the ones running with wait, and do the rest in this kernel or give several items to one sub-agent`)
         spawned.set(ctx, count + 1)
-        return yield* ctx.conversation.jobs.spawn(String(task), ctx.spawn(String(task), { tools, agent: as }).pipe(Effect.provideContext(services)))
+        const run = typeof machine === "string" ? onMachine(String(task), machine, folder as string | undefined) : ctx.spawn(String(task), { tools, agent: as }).pipe(Effect.provideContext(services))
+        return yield* ctx.conversation.jobs.spawn(String(task), run)
       }).pipe(Effect.mapError((e) => (typeof e === "object" && e !== null && "message" in e ? String(e.message) : e)))
     },
     wait: (arg: unknown) => {
@@ -179,6 +211,7 @@ export const makeHost = (ctx: Ctx, services: Context.Context<Needs>, home = EMPT
         limit: num(a.limit) !== undefined && num(a.limit)! > 0 ? num(a.limit) : undefined, allProjects: a.allProjects === true, summarize: a.summarize === true }
       return pastSessions(args, { cwd: process.cwd(), exclude: ctx.session.key.split("/")[1] }).pipe(Effect.provideContext(services))
     },
+    ...Object.fromEntries(GRAPH_ACTIONS.map((action) => [`graph.${action}`, graphCall(ctx, services, action)])),
     // An image from the configured API (src/base/media.ts), kept with this session's kernel; the cell gets its path.
     image: (arg: unknown) => {
       if (!has(ctx.config.kernel.tools, "media")) return Effect.fail(new Error("image requires the media grant"))
@@ -188,6 +221,64 @@ export const makeHost = (ctx: Ctx, services: Context.Context<Needs>, home = EMPT
   }
   return host
 }
+
+// The graph built-ins (graph.add …, src/tools/kernel-builtins.ts): each one graph action (GraphOps) in its own GraphMemory.use (KTD4),
+// recorded in the session; host functions graph.<action>, so the journal knows a query from a write. Only with
+// memory.use = graph. From a run the user didn't start (a job, a sub-agent), a fact about the user isn't written, linked
+// to or retired, and an observation's source, trust and origin are the run's own, never what the cell gives (R26): its
+// source is run:<origin>:<session id> (each run one voice: its observations count once together), apart from the user's own (source user) and captured lines (session:…). A query sees what the
+// active agent sees (R20): shared facts and its own. A cell can bring in a document as its own source (importSource,
+// addSource) but never vouch for it: its trust is asserted, the names above are refused, and changing a source's trust
+// or retiring it is the user's (not a built-in).
+const GRAPH_ACTIONS = ["add", "link", "retire", "query", "why", "near", "importSource", "addSource", "sources", "showSource"] as const
+const RESERVED_SOURCE = /^(user|migration)$|^(run|session):/
+const graphCall = (ctx: Ctx, services: Context.Context<Needs>, action: typeof GRAPH_ACTIONS[number]) => (arg: unknown) => Effect.gen(function* () {
+  const gm = Context.getOption(services, GraphMemory)
+  if (Option.isNone(gm)) return yield* Effect.fail(new Error(`graph.${action} needs the graph memory (memory.use = graph); this session's memory is notes: use memory.add / replace / remove`))
+  const origin = ctx.depth > 0 ? "subagent" : Context.get(services, Timers).origin() ?? "user" // as the memory built-in
+  const a = (arg ?? {}) as Record<string, any>
+  const files = yield* gm.value.files.pipe(Effect.provideContext(services))
+  const agent = yield* ActiveAgent.pipe(Effect.provideContext(services))
+
+  const result = yield* gm.value.use((ops): unknown => {
+    const aboutUser = (id: unknown) => typeof id === "string" && ops.show(id)?.attrs.scope === "user"
+    const observations: ReadonlyArray<Record<string, any>> = action === "importSource" && Array.isArray(a.observations) ? a.observations : []
+    const touchesUser = action === "add" ? a.attrs?.scope === "user" : action === "link" ? aboutUser(a.from) || aboutUser(a.to) : action === "retire" ? aboutUser(arg)
+      : observations.some((o) => o?.attrs?.scope === "user")
+    if (origin !== "user" && touchesUser) throw new Error("not done: facts about the user are written, linked to or retired only from the user's own turns")
+
+    if (action === "add") {
+      const own = files.findLast((f) => f.scope === a.attrs?.scope) // the attributes memory.add gives a fact of that scope
+      const attrs = { ...(own ? attrsOf(own) : {}), ...a.attrs }
+      const seen = a.source !== undefined ? { source: `run:${origin}:${ctx.session.id}`, source_trust: "asserted", attrs: { ...attrs, origin } } : { attrs }
+      return ops.add({ ...a, ...seen } as GraphAdd)
+    }
+    if (action === "link") return ops.link(a as Parameters<typeof ops.link>[0])
+    if (action === "retire") return (ops.retire(String(arg)), `retired ${arg}`)
+    if (action === "query") return ops.query({ ...a, attrs: { ...a.attrs, agent: agent === "root" ? [null] : [null, agent] } })
+    if (action === "why") return ops.why(String(arg))
+    if (action === "sources") return ops.sources(a)
+    if (action === "showSource") return ops.showSource(String(arg))
+
+    if (action === "addSource" || action === "importSource") {
+      const given = (action === "addSource" ? a : a.source ?? {}) as Record<string, any>
+      const id = String(given.id ?? "")
+      if (RESERVED_SOURCE.test(id)) throw new Error(`not done: source ${JSON.stringify(id)} is reserved (user, migration, run:…, session:…); name a document, as doc:<name>`)
+
+      const source = { id, label: given.label ?? null, trust: "asserted", attrs: { ...given.attrs, origin } }
+      if (action === "addSource") return ops.addSource(source)
+      const had = ops.showSource(id) // imported before: the same document again returns what it gave, whatever this cell says of it
+      const as = had && had.observations > 0 ? { id, label: had.label, trust: had.trust, attrs: had.attrs } : source
+      return ops.importSource(as, observations.map(({ source: _s, source_trust: _t, ...o }) => ({ ...o, attrs: { ...o.attrs, origin } }) as GraphAdd))
+    }
+    const { from, ...options } = a
+    return ops.near(from, options as Parameters<typeof ops.near>[1])
+  }).pipe(Effect.mapError((e) => new Error(e.message)))
+
+  const said = action === "add" ? `${(result as { id: string }).id}: ${a.text}` : (JSON.stringify(arg) ?? "").slice(0, 300)
+  yield* ctx.session.record("graph", `${action} ${said}`).pipe(Effect.ignore)
+  return result
+})
 
 // `trial`: pool tools offered to System Two this turn; a cell that imports one records a use (and whether it ran OK).
 export const makeKernelHook = (ctx: Ctx, services: Context.Context<Needs>, trial: ReadonlyArray<string> = [], turn = 0) => {
