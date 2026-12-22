@@ -390,3 +390,26 @@ test("progress preserves full messages and continues without truncating updates"
     "a".repeat(4094), "a".repeat(4094) + "\nb", "c".repeat(4096), "😀", "😀\ndone", "reply", "done",
   ])
 }))))
+
+test("native replies identify the live message and flag old bot questions without borrowing their answer ID", async () => {
+  const updates = [123, 42, 123].map((id, i) => {
+    const update = message(60 + i, "Yes")
+    const text = i === 2 ? "Ordinary post" : "Question: Pick?\n/answer old-id <text>"
+    return { ...update, message: { ...update.message, reply_to_message: { message_id: i + 1, from: { id }, text } } }
+  })
+  let sent = false
+  const seen: unknown[] = []
+  await Effect.runPromise(Effect.scoped(Effect.gen(function* () {
+    const channel = yield* makeTelegramChannel(options, { ...fixture(), http: fake(() => {
+      if (sent) return fail(401)
+      sent = true
+      return ok(updates)
+    }) })
+    yield* channel.listen(m => Effect.sync(() => { seen.push(m) })).pipe(Effect.exit)
+  })))
+  expect(seen).toEqual([
+    { text: "Yes", requestId: "tg:42:160", replyTo: 1, quotedQuestion: true },
+    { text: "Yes", requestId: "tg:42:161", replyTo: 2 },
+    { text: "Yes", requestId: "tg:42:162", replyTo: 3 },
+  ])
+})

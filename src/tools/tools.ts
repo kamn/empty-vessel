@@ -8,7 +8,9 @@ import { jsonSchemaFor } from "../base/json-schema"
 // A tool System Two can call: a name, a description the model reads, the JSON schema of its arguments,
 // and `call`, which checks the model's arguments against the tool's Schema and then runs it.
 // Tools never fail: every problem comes back as text the model can read and react to.
+type ToolResult = { ok: boolean; text: string }
 interface Tool {
+  readonly execute: (args: unknown) => Effect.Effect<ToolResult>
   readonly name: string
   readonly description: string
   readonly jsonSchema: object
@@ -19,16 +21,16 @@ const defineTool = <S extends Schema.Top & { readonly DecodingServices: never }>
   name: string,
   description: string,
   schema: S,
-  run: (args: S["Type"]) => Effect.Effect<string>,
-): Tool => ({
-  name,
-  description,
-  jsonSchema: jsonSchemaFor(schema),
-  call: (args) =>
-    Schema.decodeUnknownEffect(schema)(args).pipe(
-      Effect.matchEffect({ onFailure: (e) => Effect.succeed(`invalid arguments for ${name}: ${e.message}`), onSuccess: run }),
-    ),
-})
+  run: (args: S["Type"]) => Effect.Effect<string | ToolResult>,
+): Tool => {
+  const execute = (args: unknown): Effect.Effect<ToolResult> => Schema.decodeUnknownEffect(schema)(args).pipe(
+    Effect.matchEffect({
+      onFailure: (e) => Effect.succeed({ ok: false, text: `invalid arguments for ${name}: ${e.message}` }),
+      onSuccess: (input) => run(input).pipe(Effect.map((value) => typeof value === "string" ? { ok: true, text: value } : value)),
+    }),
+  )
+  return { name, description, jsonSchema: jsonSchemaFor(schema), execute, call: (args) => execute(args).pipe(Effect.map((r) => r.text)) }
+}
 
 const bashTool = defineTool(
   "bash",
@@ -90,8 +92,8 @@ const writeTool = defineTool(
   }),
   ({ path, content }) =>
     Effect.tryPromise({ try: () => mkdir(dirname(path), { recursive: true }).then(() => writeFile(path, content)), catch: (e) => e }).pipe(
-      Effect.as(`Successfully wrote to ${path} (${countLines(content)}, ${Buffer.byteLength(content)} bytes)`),
-      Effect.catch((e) => Effect.succeed(`could not write ${path}: ${e instanceof Error ? e.message : String(e)}`)),
+      Effect.as({ ok: true, text: `Successfully wrote to ${path} (${countLines(content)}, ${Buffer.byteLength(content)} bytes)` }),
+      Effect.catch((e) => Effect.succeed({ ok: false, text: `could not write ${path}: ${e instanceof Error ? e.message : String(e)}` })),
     ),
 )
 
@@ -134,12 +136,12 @@ const editTool = defineTool(
     Effect.tryPromise({ try: () => readFile(path, "utf8"), catch: (e) => e }).pipe(
       Effect.flatMap((text) => {
         const applied = applyEdits(text, path, edits)
-        if ("error" in applied) return Effect.succeed(applied.error!)
+        if ("error" in applied) return Effect.succeed({ ok: false, text: applied.error! })
         return Effect.tryPromise({ try: () => writeFile(path, applied.result!), catch: (e) => e }).pipe(
-          Effect.as(`Successfully replaced ${edits.length} block(s) in ${path} (at line${applied.lines!.length === 1 ? "" : "s"} ${applied.lines!.join(", ")}).`),
+          Effect.as({ ok: true, text: `Successfully replaced ${edits.length} block(s) in ${path} (at line${applied.lines!.length === 1 ? "" : "s"} ${applied.lines!.join(", ")}).` }),
         )
       }),
-      Effect.catch((e) => Effect.succeed(`could not edit ${path}: ${e instanceof Error ? e.message : String(e)}`)),
+      Effect.catch((e) => Effect.succeed({ ok: false, text: `could not edit ${path}: ${e instanceof Error ? e.message : String(e)}` })),
     ),
 )
 

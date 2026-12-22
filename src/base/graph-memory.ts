@@ -1,3 +1,4 @@
+import { topicPull } from "./memory-knowledge"
 import { basename } from "node:path"
 import { Context, Effect, Layer, type Scope as EffectScope } from "effect"
 import { ActiveAgent, agentKey, Memory, MemoryError, MemoryPull, PROFILE, type PullCandidate, type Scope, SCOPES } from "./memory"
@@ -65,6 +66,7 @@ export interface GraphOps {
   readonly update: (id: string, changes: { readonly valid_from?: GraphTime | null; readonly valid_until?: GraphTime | null; readonly attrs?: Readonly<Record<string, unknown>>; readonly text?: string }) => GraphFact
   readonly show: (id: string) => GraphFact | null
   readonly query: (q?: GraphQuery) => ReadonlyArray<GraphSummary>
+  readonly relations?: (ids: readonly string[]) => ReadonlyArray<Pick<GraphLink, "from" | "to" | "type">>
   readonly why: (id: string) => GraphWhy | null
   readonly near: (from: string | ReadonlyArray<number>, options: GraphNear) => ReadonlyArray<GraphSummary>
   readonly reportUsage: (report: { readonly shown?: ReadonlyArray<string>; readonly picked?: ReadonlyArray<string>; readonly outcome?: "good" | "bad" }) => void
@@ -180,17 +182,17 @@ export const graphMemory = (root: string, where: string, open: Effect.Effect<Gra
       const attrs = { agent: agent === "root" ? [null] : [null, agent], project: [null, project] }
 
       return yield* use((ops) => {
-        const out = new Map<string, PullCandidate>()
+        const out = new Map<string, PullCandidate & { scope?: string }>()
         const take = (ids: ReadonlyArray<{ readonly id: string }>) => {
           for (const { id } of ids) {
             const f = ops.show(id)
-            if (out.size < MAX_CANDIDATES && shownFact(f)) out.set(id, { id, text: f.text, kind: f.kind })
+            if (out.size < MAX_CANDIDATES && shownFact(f)) out.set(id, { id, text: f.text, kind: f.kind, scope: String(f.attrs.scope) })
           }
         }
         // Notes only: captured observations far outnumber them and would fill the limit before any note.
         take(ops.query({ kind: "note", text: goal, attrs, limit: MAX_CANDIDATES * 3 }))
         if (out.size < MAX_CANDIDATES) take(ops.query({ kind: "note", attrs, limit: MAX_CANDIDATES * 3 }))
-        return [...out.values()]
+        return topicPull([...out.values()], goal)
       })
     }).pipe(Effect.orElseSucceed(() => []))
 

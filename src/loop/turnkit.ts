@@ -31,6 +31,8 @@ export type Exchange = { readonly user: string; readonly answer: string; readonl
 // turn and kept (so System Two's start stays the same).
 // stash: outputs System One hid (shortened or compacted), for more_output. size: the thread's size at its last request (tokens).
 export type Conversation = {
+  chatSteers?: Map<number, string[]> // mid-turn messages by exchange index
+  mainChat?: boolean // set only by the host for its continuous Chat session
   readonly thread: Array<unknown>
   readonly history: Array<Exchange>
   readonly actions: Array<string>
@@ -125,7 +127,7 @@ export type Step = (ctx: Ctx, state: TurnState) => Effect.Effect<StepResult, Ses
 
 
 // Run a call to a model, and add its time and tokens to that system's usage.
-export const timed = <A extends { readonly tokens: Tokens }, E, R>(ctx: Ctx, who: "systemOne" | "systemTwo" | "fill", call: Effect.Effect<A, E, R>) =>
+export const timed = <A extends { readonly tokens: Tokens }, E, R>(ctx: Pick<Ctx, "usage">, who: "systemOne" | "systemTwo" | "fill", call: Effect.Effect<A, E, R>) =>
   Effect.gen(function* () {
     const [took, result] = yield* Effect.timed(call)
     const ms = Duration.toMillis(took)

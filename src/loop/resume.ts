@@ -6,8 +6,35 @@ import { fromSaved, toSaved } from "../base/images"
 import { type Conversation, type Ctx, newConversation, unseenBySystemTwo } from "./turnkit"
 import { type Cell, underRules } from "../kernel/kernel"
 import { type CallState, callTool, saveCall, shownAs } from "../system-two/dispatch"
-import { userItem } from "../system-two/loop"
+import { said, userItem } from "../system-two/loop"
 import type { Hooks } from "../system-two/systemtwo"
+
+import { CHAT_EXCHANGES, exchanges, systemEntry } from "./exchanges"
+export { CHAT_EXCHANGES, systemEntry } from "./exchanges"
+
+export const addChatSteer = (c: Conversation, text: string) => {
+  const steers = c.chatSteers ??= new Map<number, string[]>()
+  const turn = c.history.length
+  if (!steers.has(turn)) steers.set(turn, [])
+  steers.get(turn)!.push(text)
+}
+
+export const startChatTurn = (c: Conversation) => {
+  c.thread.length = 0
+  for (const h of exchanges(c, CHAT_EXCHANGES, true)) {
+    const user = systemEntry(h.user, h.origin)
+    const answer = h.answer
+    if (c.backend === "claude") c.thread.push(userItem(`User: ${user}\nAnswer: ${answer}`))
+    else c.thread.push(userItem(user), said(answer))
+  }
+  c.saved.thread = c.thread.length
+  c.size = undefined
+  c.files.clear()
+  c.unseen.length = 0
+  c.takeover = undefined
+  c.skillCatalogPending = true
+  c.activeSkillsPending = true
+}
 
 // Rebuild a conversation from its session file, to resume it: System One's history (user → assistant), its action lines,
 // the files System Two was given, the stash, library tools handed to System One, System Two's thread (the last
@@ -19,6 +46,7 @@ export const loadConversation = (dir: string): Conversation => {
   // A line cut short (the process killed mid-append) is skipped: one torn line mustn't make every resume fail.
   for (const e of logEntries(readFileSync(`${dir}/main.jsonl`, "utf8"))) {
     if (e.role === "user") {
+      if (e.chatWindow === true) { c.mainChat = true; startChatTurn(c) }
       user = e.text
       origin = typeof e.origin === "string" ? e.origin : undefined
       lastStep = undefined
@@ -29,8 +57,9 @@ export const loadConversation = (dir: string): Conversation => {
     }
     else if (e.role === "assistant") {
       c.history.push({ user, answer: e.text, ...(origin ? { origin } : {}) })
-      if (unseenBySystemTwo(lastStep) && e.text !== "(stopped)") c.unseen.push({ user, answer: e.text }) // as live: a stop isn't news
+      if (unseenBySystemTwo(lastStep) && e.text !== "(stopped)") c.unseen.push({ user: systemEntry(user, origin), answer: e.text }) // as live: a stop isn't news
     }
+    else if (e.role === "steer") addChatSteer(c, e.text)
     else if (e.role === "actions") c.actions.push(e.text)
     else if (e.role === "given") c.files.add(e.text)
     else if (e.role === "stash") c.stash.set(e.text, e.output)
@@ -123,14 +152,14 @@ export const kernelBriefing = (dir: string) => {
 const RECENT = 3, ANSWER = 600 // exchanges, and characters of each answer
 export const takeoverNote = (dir: string, conversation: Conversation) => {
   const { history, unseen } = conversation
-  const recent = history.slice(0, history.length - unseen.length).slice(-RECENT)
-  const exchanges = recent.map((h) => `User: ${h.user}\nAnswer: ${h.answer.length > ANSWER ? `${h.answer.slice(0, ANSWER)}…` : h.answer}`)
+  const recent = exchanges(conversation, conversation.mainChat ? CHAT_EXCHANGES : RECENT, !!conversation.mainChat, history.length - unseen.length)
+  const lines = recent.map((h) => `User: ${systemEntry(h.user, h.origin)}\nAnswer: ${!conversation.mainChat && h.answer.length > ANSWER ? `${h.answer.slice(0, ANSWER)}…` : h.answer}`)
   const briefing = kernelBriefing(dir)
 
   return [
     "You're taking over this session from another model: its conversation isn't here, but its work is (this session's kernel).",
     ...(briefing ? [briefing] : []),
-    ...(exchanges.length ? [`The last exchanges:\n\n${exchanges.join("\n\n")}`] : []),
+    ...(lines.length ? [`The last exchanges:\n\n${lines.join("\n\n")}`] : []),
   ].join("\n\n")
 }
 
@@ -210,15 +239,22 @@ export const unfinishedTurn = (dir: string): Unfinished | undefined => {
   return open
 }
 
-// What a run's finished turn answered, if one did: so a resume of a run whose answer was saved, but never reached the
-// agent, doesn't do the turn again.
+// Unread steering can start more turns under the same run id. Recover all completed answers in order,
+// including the prefix of a run whose last turn is still open. An empty reply still counts as completed.
 export const answerOf = (dir: string, run: string) => {
+  const replies: string[] = []
   let mine = false
+
   for (const e of logEntries(readFileSync(`${dir}/main.jsonl`, "utf8"))) {
     if (e.role === "user") mine = e.run === run
-    else if (mine && e.role === "assistant") return e.text
+    else if (mine && e.role === "assistant") {
+      replies.push(e.text)
+      mine = false
+    }
   }
-  return undefined
+
+  // Match core-worker's live join, leaving a single reply untouched.
+  return replies.length < 2 ? replies[0] : replies.filter(t => t.trim()).join("\n\n")
 }
 
 // A resume that has something to tell System Two: calls it made, a call cut off, or a step's effects. Otherwise the turn
@@ -275,8 +311,9 @@ export const resumeWork = (u: Unfinished, hooks: Hooks, state: CallState, budget
 export const freshSession = (conversation: Conversation, dir: string, budget: number) => {
   if (!conversation.thread.some((t) => (t as { claudeSession?: string }).claudeSession)) return
 
-  const exchanges = conversation.history.map((h) => `User: ${h.user}\nAnswer: ${h.answer}`)
-  const { kept, left } = takeWithinBudget(exchanges, budget, "\n\n")
+  const history = exchanges(conversation, conversation.mainChat ? CHAT_EXCHANGES : Infinity, !!conversation.mainChat)
+  const lines = history.map((h) => `User: ${systemEntry(h.user, h.origin)}\nAnswer: ${h.answer}`)
+  const { kept, left } = takeWithinBudget(lines, budget, "\n\n")
   const briefing = kernelBriefing(dir)
   const note = [
     "empty-vessel restarted, so this is a new conversation: the earlier one isn't here, but its record is.",

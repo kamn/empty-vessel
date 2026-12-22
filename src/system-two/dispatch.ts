@@ -1,4 +1,5 @@
-import { KERNEL_PASSTHROUGH } from "../kernel/instructions-marker"
+import { Replay } from "../base/replay"
+import { FILE_FEEDBACK, KERNEL_PASSTHROUGH } from "../kernel/instructions-marker"
 import { Effect, Option, Schema } from "effect"
 import { emit } from "../base/events"
 import { CurrentSession } from "../base/session"
@@ -85,6 +86,10 @@ export const runTool = (name: string, parsed: any, hooks: Hooks, state: CallStat
     if (name === "ask_user") {
       const decoded = Schema.decodeUnknownOption(AskUserArgs)(parsed)
       if (Option.isNone(decoded)) return { output: "invalid arguments: provide questions with 1–3 nonempty options each" }
+      if (yield* Replay) return {
+        answer: decoded.value.questions.map(q => q.question + "\n" + q.options.join(" / ")).join("\n\n"),
+        done: false, waitingForUser: true,
+      }
       if (!hooks.askUser) return { output: "Interactive questions are only available to the main agent." }
 
       return { output: yield* hooks.askUser(decoded.value) }
@@ -157,7 +162,11 @@ export const afterCommand = (name: string, parsed: unknown, output: string, hook
     if (hooks.onCommand) yield* hooks.onCommand({ tool: name, args: parsed, output })
 
     if (output.includes(KERNEL_PASSTHROUGH) || !hooks.prune || !state.pruning || name !== "kernel" || output.length <= PRUNE_OVER) return output
-    const shorter = yield* hooks.prune(shownAs(name, parsed), output)
+    // File failures come from the host journal. Keep them verbatim even
+    // when System One shortens a long value or log.
+    const [header, feedback] = output.split("\n", 2)
+    const prefix = feedback?.startsWith(FILE_FEEDBACK) ? header + "\n" + feedback + "\n" : ""
+    const shorter = prefix + (yield* hooks.prune(shownAs(name, parsed), output.slice(prefix.length)))
     if (shorter.length >= output.length) return output
     const id = `out${state.stash.size + 1}`
     state.stash.set(id, output)

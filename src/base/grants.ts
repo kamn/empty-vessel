@@ -22,7 +22,7 @@ export const NEEDS: Readonly<Record<string, Need>> = {
   read: "read", readText: "read", skill: "read", Files: "read", write: "write", edit: "write",
   bash: "shell", Shell: "shell",
   systemOne: "systemOne", judge: "systemOne", SystemOne: "systemOne",
-  spawn: "agents", wait: "agents", cancel: "agents", jobs: "agents", schedule: "agents", Agents: "agents",
+  spawn: "agents", wait: "agents", cancel: "agents", jobs: "agents", schedule: "agents", responsibilities: "agents", add_to_inbox: "agents", Agents: "agents",
   promote: "library", tools: "library", handTools: "library", memory: "library", saveSkill: "library", pastSessions: "library", graph: "library", Library: "library",
   image: "media", Media: "media",
 }

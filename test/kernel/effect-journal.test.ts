@@ -4,7 +4,7 @@ import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { Context, Effect } from "effect"
 import { CurrentSession, SessionError, type SessionHandle } from "../../src/base/session"
-import { makeKernel, type HostFunctions, type ToolSource } from "../../src/kernel/kernel"
+import { describeCell, makeKernel, type HostFunctions, type ToolSource } from "../../src/kernel/kernel"
 import { remoteSource } from "../../src/kernel/mcp"
 import { ActionGuard } from "../../src/tools/action-guard"
 import { makeHost } from "../../src/loop/kernel"
@@ -138,3 +138,45 @@ test("every exported built-in and host function is classified; unknown names are
   expect(effectful("read")).toBe(false)
   expect(effectful("write")).toBe(true)
 })
+
+test("an unrelated success cannot mask a failed edit or write, and result(n) still reads the return value", async () => {
+  const { dir, run, effects } = setup()
+  const file = join(dir, "price.ts")
+  const r = await run(`import { Effect, edit, write, read } from "kernel"
+export default Effect.gen(function* () {
+  yield* write(${JSON.stringify(file)}, "price=10 tax=1")
+  yield* edit(${JSON.stringify(file)}, [{ oldText: "price=100", newText: "price=20" }])
+  yield* write(${JSON.stringify(join(file, "invalid"))}, "child")
+  yield* edit(${JSON.stringify(file)}, [{ oldText: "tax=1", newText: "tax=2" }])
+  return yield* read(${JSON.stringify(file)})
+})`)
+  expect(r.status).toBe("ok")
+  expect(r.value).toBe("price=10 tax=2")
+  expect(readFileSync(file, "utf8")).toBe("price=10 tax=2")
+  expect(effects().flatMap(e => e.extra.outcome ? [e.extra.ok] : [])).toEqual([true, false, false, true])
+  const shown = describeCell(r)
+  expect(shown).toContain("2 failed")
+  expect(shown).toContain("not found")
+  expect(shown).toContain("price.ts/invalid")
+  expect(shown).not.toContain("retry succeeded")
+  const again = await run('import { result } from "kernel"\nexport default result(1)')
+  expect(again.value).toBe(r.value)
+  expect(describeCell(again)).not.toContain("File operations")
+}, 60_000)
+
+test("an identical retry records recovery, with no unresolved failure", async () => {
+  const { dir, run } = setup()
+  const file = join(dir, "retry.txt")
+  const r = await run(`import { Effect, edit, write } from "kernel"
+export default Effect.gen(function* () {
+  const change = [{ oldText: "old", newText: "new" }]
+  yield* edit(${JSON.stringify(file)}, change)
+  yield* write(${JSON.stringify(file)}, "old")
+  yield* edit(${JSON.stringify(file)}, change)
+  return 42
+})`)
+  expect(readFileSync(file, "utf8")).toBe("new")
+  expect(r.value).toBe(42)
+  expect(describeCell(r)).toContain("retry succeeded for edit")
+  expect(describeCell(r)).not.toContain("failed")
+}, 60_000)

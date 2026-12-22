@@ -1,4 +1,4 @@
-# empty-vessel core 0.0.29
+# empty-vessel core 0.0.39
 # Written by scripts/core-api.ts; checked by test/core-api.test.ts. Edit src/core.ts, not this.
 
 ## Action (src/tools/action-guard)
@@ -356,6 +356,7 @@ export interface GraphOps {
     }) => GraphFact;
     readonly show: (id: string) => GraphFact | null;
     readonly query: (q?: GraphQuery) => ReadonlyArray<GraphSummary>;
+    readonly relations?: (ids: readonly string[]) => ReadonlyArray<Pick<GraphLink, "from" | "to" | "type">>;
     readonly why: (id: string) => GraphWhy | null;
     readonly near: (from: string | ReadonlyArray<number>, options: GraphNear) => ReadonlyArray<GraphSummary>;
     readonly reportUsage: (report: {
@@ -692,6 +693,7 @@ export type Provides = {
 
 ## PullCandidate (src/base/memory)
 export type PullCandidate = {
+    readonly citations?: readonly string[];
     readonly id: string;
     readonly text: string;
     readonly kind?: string;

@@ -1,3 +1,4 @@
+import { Replay } from "../base/replay"
 import { nestedContextFiles } from "../base/context"
 import { mkdirSync } from "node:fs"
 import { Effect, Option } from "effect"
@@ -16,7 +17,7 @@ import { kernelSources, sourcesLine } from "./sources"
 import { makeHandoff, makeOnCommand } from "./handoff"
 import { makePrune } from "./prune"
 import { newCallState, PRUNE_OVER } from "../system-two/dispatch"
-import { remember, resumeWork } from "./resume"
+import { addChatSteer, remember, resumeWork } from "./resume"
 import { scopeNote, watchScope } from "./scope"
 import { Inbox } from "../base/inbox"
 import { listAgents } from "../base/agents"
@@ -86,7 +87,7 @@ const escalate: Step = (ctx, state) =>
   Effect.gen(function* () {
     state.did.push("escalate")
     // Images in the user's message: sent with the first run's prompt, shown in its text by their labels.
-    const attached = state.escalated === 0 ? imagesIn(ctx.input, process.cwd()) : { images: [], text: ctx.input }
+    const attached = state.escalated === 0 && !(yield* Replay) ? imagesIn(ctx.input, process.cwd()) : { images: [], text: ctx.input }
     for (const i of attached.images) yield* emit("step", ctx.depth, `  ${i.label} attached: ${i.path}`)
     const everything = loadLibrary(libraryDir(process.cwd())).filter(usableWith(ctx.config.kernel.tools))
     const library = systemOneTools(everything).map((e) => e.name)
@@ -141,7 +142,10 @@ const escalate: Step = (ctx, state) =>
     const { take } = yield* Inbox
     const inbox = Effect.gen(function* () {
       const said = take()
-      for (const text of said) yield* ctx.session.record("steer", text).pipe(Effect.ignore)
+      for (const text of said) {
+        if (ctx.conversation.mainChat) addChatSteer(ctx.conversation, text)
+        yield* ctx.session.record("steer", text).pipe(Effect.ignore)
+      }
       return said
     })
 

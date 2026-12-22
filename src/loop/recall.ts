@@ -3,6 +3,7 @@ import { statSync } from "node:fs"
 import { Effect } from "effect"
 import { type LogEntry, logEntries, SESSIONS } from "../base/session"
 import { Store } from "../base/store"
+import { quietJob } from "./exchanges"
 import { tail } from "../base/files"
 
 // The recall index (KTD23): every root session's messages in an SQLite FTS5 table at <home>/recall.db, for pastSessions
@@ -24,9 +25,10 @@ export type Said = { readonly seq: number; readonly ts: number; readonly role: "
 export const numbered = (entries: ReadonlyArray<LogEntry>, last = -1): Array<LogEntry & { seq: number }> =>
   entries.map((e) => ({ ...e, seq: (last = typeof e.seq === "number" ? e.seq : last + 1) }))
 
-export const said = (e: LogEntry & { seq: number }): Said | undefined =>
+export const said = (e: LogEntry & { seq: number }, includeSteers = false): Said | undefined =>
   typeof e.text !== "string" || !e.text ? undefined
     : e.role === "assistant" ? { seq: e.seq, ts: e.ts, role: "assistant", text: e.text }
+    : includeSteers && e.role === "steer" ? { seq: e.seq, ts: e.ts, role: "user", text: e.text }
     : e.role !== "user" ? undefined
     : e.origin && e.origin !== "user" ? { seq: e.seq, ts: e.ts, role: "system", text: `[not from the user (origin: ${e.origin})] ${e.text}` }
     : { seq: e.seq, ts: e.ts, role: "user", text: e.text }
@@ -63,7 +65,7 @@ type Row = { project: string; started: number; offset: number; seq: number }
 
 // One pass, in one BEGIN IMMEDIATE transaction: each session's row (where its last pass stopped) is read inside it, so two
 // processes indexing at once take turns and never add the same entries twice.
-const pass = (db: Database, store: Store["Service"], ids: ReadonlyArray<string>) => db.transaction(() => {
+const pass = (db: Database, store: Store["Service"], ids: ReadonlyArray<string>, chat?: string) => db.transaction(() => {
   for (const sql of SCHEMA) db.run(sql)
   const known = new Map(db.query<{ id: string } & Row, []>("SELECT * FROM sessions").all().map((r) => [r.id, r]))
   const add = db.prepare("INSERT INTO entries (text, session, project, role, seq, ts) VALUES (?, ?, ?, ?, ?, ?)")
@@ -71,8 +73,17 @@ const pass = (db: Database, store: Store["Service"], ids: ReadonlyArray<string>)
   const drop = (id: string) => {
     db.run("DELETE FROM entries WHERE session = ?", [id])
     db.run("DELETE FROM sessions WHERE id = ?", [id])
+    db.run("DELETE FROM meta WHERE key = ?", ["scheduled:" + id])
   }
 
+  // Version 1 included Chat steers, but indexed silent job replies. Rebuild
+  // each affected Chat once, including on a pass started by another session.
+  const chats = new Map(db.query<{ id: string; value: number }, []>("SELECT substr(key, 6) AS id, value FROM meta WHERE key LIKE 'chat:%'").all().map(r => [r.id, r.value]))
+  if (chat && !chats.has(chat)) chats.set(chat, 0)
+  for (const [id, version] of chats) if (version < 2) {
+    if (known.delete(id)) drop(id)
+    db.run("INSERT OR REPLACE INTO meta (key, value) VALUES (?, 2)", ["chat:" + id])
+  }
   const present = new Set(ids)
   let dropped = 0
   for (const id of known.keys()) {
@@ -99,9 +110,28 @@ const pass = (db: Database, store: Store["Service"], ids: ReadonlyArray<string>)
       if (forked >= 0) entries = entries.slice(forked)
     }
 
+    // A pass can end between a job's input and its answer. Remember the
+    // starting seq across appends. Chat search already excludes open turns.
+    const isChat = chats.has(id)
+    const key = "scheduled:" + id
+    const pending = isChat && row.offset ? db.query<{ value: number }, [string]>("SELECT value FROM meta WHERE key = ?").get(key)?.value : undefined
+    let scheduled = pending
     for (const e of entries) {
-      const s = said(e)
+      if (isChat && (e.role === "user" || e.role === "assistant")) {
+        if (scheduled !== undefined && (e.role === "user" || quietJob("cron", e.text))) {
+          // Only steers could have been indexed since a scheduled input.
+          db.run("DELETE FROM entries WHERE session = ? AND seq >= ?", [id, scheduled])
+          scheduled = undefined
+          if (e.role === "assistant") continue
+        }
+        scheduled = e.role === "user" && e.origin === "cron" ? e.seq : undefined
+      }
+      const s = said(e, isChat)
       if (s && s.role !== "system") add.run(s.text, id, row.project, s.role, s.seq, s.ts)
+    }
+    if (scheduled !== pending) {
+      if (scheduled === undefined) db.run("DELETE FROM meta WHERE key = ?", [key])
+      else db.run("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", [key, scheduled])
     }
 
     save.run(id, row.project, row.started, row.offset + read, entries.at(-1)?.seq ?? row.seq)
@@ -112,13 +142,13 @@ const pass = (db: Database, store: Store["Service"], ids: ReadonlyArray<string>)
 
 // Bring the index up to date with the root sessions in the Store. After a pass that dropped a session (or a week after the
 // last), VACUUM, so dropped text is gone from the file too; a busy index skips it (the next pass tries again).
-export const indexSessions = Effect.gen(function* () {
+export const indexForSearch = (chat?: string) => Effect.gen(function* () {
   const store = yield* Store
   const ids = yield* store.list(SESSIONS)
 
   return yield* withIndex((db) => Effect.try({
     try: () => {
-      const dropped = pass(db, store, ids)
+      const dropped = pass(db, store, ids, chat)
       const last = db.query<{ value: number }, []>("SELECT value FROM meta WHERE key = 'vacuumed'").get()?.value
       if (!dropped && last !== undefined && Date.now() - last < WEEK) return
 
@@ -130,3 +160,5 @@ export const indexSessions = Effect.gen(function* () {
     catch: (cause) => new Error(`indexing past sessions failed: ${cause}`),
   }))
 })
+
+export const indexSessions = indexForSearch()

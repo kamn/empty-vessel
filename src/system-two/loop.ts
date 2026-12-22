@@ -44,7 +44,7 @@ export type Model = { readonly name: string; readonly complete: (request: ModelR
 
 // Thread items, in the core's format.
 export const userItem = (text: string, images: ReadonlyArray<unknown> = []) => ({ role: "user", content: [{ type: "input_text", text }, ...images] })
-const said = (text: string) => ({ type: "message", role: "assistant", content: [{ type: "output_text", text }] })
+export const said = (text: string) => ({ type: "message", role: "assistant", content: [{ type: "output_text", text }] })
 
 const addUsage = (total: Required<Tokens>, u: Required<Tokens>) => ({ input: total.input + u.input, cached: total.cached + u.cached, output: total.output + u.output, thinking: total.thinking + u.thinking })
 
