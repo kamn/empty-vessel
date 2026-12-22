@@ -35,6 +35,8 @@ export interface InteractionAdapters {
   readonly events: ReturnType<typeof Events.defaultValue>
   readonly ask?: AskUser["Service"]
   readonly presentQuestion?: (question: { readonly question: string; readonly options: ReadonlyArray<string>; readonly approval?: ApprovalDetails }) => Effect.Effect<void>
+  // Called before the next prompt can open, including when this one times out.
+  readonly onQuestionClosed?: (answered: boolean) => void
   readonly onSteerRead?: (text: string) => void
 }
 
@@ -85,7 +87,12 @@ export const makeSessionRunner = (session: SessionHandle, conversation: Conversa
             question: question.question, options: question.options, approval: question[approvalDetails],
           }) ?? Effect.void
           return { question: question.question, ...yield* Deferred.await(waiting) }
-        }).pipe(Effect.ensuring(Effect.sync(() => { if (pending === waiting) pending = undefined })))
+        }).pipe(Effect.onExit(exit => Effect.sync(() => {
+          if (pending === waiting) {
+            pending = undefined
+            adapters.onQuestionClosed?.(Exit.isSuccess(exit))
+          }
+        })))
       }))),
     })
     const provide = <A, E, R>(effect: Effect.Effect<A, E, R>) => effect.pipe(

@@ -153,6 +153,31 @@ test("failure clears ownership without recording a successful turn", () => run(E
   expect((yield* runner.run("retry")).reply).toBe("ok")
 })))
 
+test("an expired prompt is withdrawn before the next one is presented, even in the same turn", () => run(Effect.gen(function* () {
+  const first = yield* Deferred.make<void>()
+  const shown: (string | boolean)[] = []
+  const runner: SessionRunner = yield* makeSessionRunner(session, newConversation(), {
+    events,
+    presentQuestion: q => Effect.gen(function* () {
+      shown.push(q.question)
+      if (q.question === "First") yield* Deferred.succeed(first, undefined)
+      else yield* runner.answer({ answer: "Deny" })
+    }),
+    onQuestionClosed: answered => shown.push(answered),
+  }, ops({ answer: () => Effect.gen(function* () {
+    const ask = yield* AskUser
+    const wait = (question: string) => ask.ask([{ question, options: ["Allow once", "Deny"] }])
+    const expired = yield* Effect.forkChild(wait("First"))
+    yield* Deferred.await(first)
+    const next = yield* Effect.forkChild(wait("Next"))
+    yield* Fiber.interrupt(expired)
+    expect((yield* Fiber.join(next))[0]?.answer).toBe("Deny")
+    return result
+  }) }))
+  yield* runner.run("check")
+  expect(shown).toEqual(["First", false, "Next", true])
+})))
+
 test("stopping a question clears it before the next question", () => run(Effect.gen(function* () {
   let shown = yield* Deferred.make<void>()
   const runner = yield* makeSessionRunner(session, newConversation(), {
