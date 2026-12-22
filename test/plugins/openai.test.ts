@@ -44,7 +44,7 @@ test("an OpenAI-compatible model as System Two: a tool call goes through the cor
   expect(first.body.tools.map((t: any) => t.function.name)).toContain("kernel")
   expect(second.body.messages.slice(-2)).toEqual([
     { role: "assistant", content: null, tool_calls: [{ id: "c1", type: "function", function: { name: "kernel", arguments: JSON.stringify({ code: "export default 1 + 1" }) } }] },
-    { role: "tool", tool_call_id: "c1", content: "$1 = 2" },
+    { role: "tool", tool_call_id: "c1", content: expect.stringMatching(/^\$1 = 2\n\n\[Limits: round 1 of \d+ · /) },
   ])
 })
 

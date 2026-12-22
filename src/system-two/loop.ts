@@ -107,6 +107,7 @@ export const systemTwoFromModel = (model: Model, maxRounds: number) => {
         // User-facing commentary alongside tools is progress, not a final reply.
         if (reply.text.trim()) yield* emit("note", hooks.depth ?? 0, reply.text)
         thread.push(...reply.keep)
+        state.limits = { round: round + 1, maxRounds, size: reply.usage.input }
         const images: Array<string> = []
         for (const c of reply.calls) {
           const parsed = (() => { try { return JSON.parse(c.arguments) } catch { return undefined } })()
