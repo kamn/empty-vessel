@@ -6,7 +6,16 @@ export const Question = Schema.Struct({
   question: Schema.NonEmptyString,
   options: Schema.Array(Schema.NonEmptyString).pipe(Schema.check(Schema.isLengthBetween(1, 3))),
 })
-type Question = typeof Question.Type
+// Only the guard can tag a prompt. This symbol is outside the model's JSON schema.
+export const approvalDetails = Symbol("ActionGuard approval")
+export type ApprovalDetails = {
+  readonly kind: "shell" | "mcp"
+  readonly target: string
+  readonly detail: string
+  readonly reason: string
+  readonly timeoutMs?: number
+}
+type Question = typeof Question.Type & { readonly [approvalDetails]?: ApprovalDetails }
 
 interface Answer {
   readonly question: string

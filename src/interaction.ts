@@ -16,7 +16,7 @@ import { Timers } from "./loop/jobs"
 import type { Conversation } from "./loop/turnkit"
 import type { Unfinished } from "./loop/resume"
 import type { SystemOne } from "./system-one/systemone"
-import { AskUser } from "./ui/ask"
+import { approvalDetails, AskUser, type ApprovalDetails } from "./ui/ask"
 
 export type SessionReply = { readonly reply: string; readonly usage: ReadonlyArray<string>; readonly total?: string }
 export type InteractionAnswer = { readonly answer: string; readonly note?: string }
@@ -34,7 +34,7 @@ export interface InteractionAdapters {
   readonly sendChart?: (chart: Chart) => Effect.Effect<void, Error>
   readonly events: ReturnType<typeof Events.defaultValue>
   readonly ask?: AskUser["Service"]
-  readonly presentQuestion?: (question: { readonly question: string; readonly options: ReadonlyArray<string> }) => Effect.Effect<void>
+  readonly presentQuestion?: (question: { readonly question: string; readonly options: ReadonlyArray<string>; readonly approval?: ApprovalDetails }) => Effect.Effect<void>
   readonly onSteerRead?: (text: string) => void
 }
 
@@ -81,7 +81,9 @@ export const makeSessionRunner = (session: SessionHandle, conversation: Conversa
         const waiting = yield* Deferred.make<InteractionAnswer>()
         pending = waiting
         return yield* Effect.gen(function* () {
-          yield* adapters.presentQuestion?.(question) ?? Effect.void
+          yield* adapters.presentQuestion?.({
+            question: question.question, options: question.options, approval: question[approvalDetails],
+          }) ?? Effect.void
           return { question: question.question, ...yield* Deferred.await(waiting) }
         }).pipe(Effect.ensuring(Effect.sync(() => { if (pending === waiting) pending = undefined })))
       }))),

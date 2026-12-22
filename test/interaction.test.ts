@@ -1,9 +1,10 @@
 import { expect, test } from "bun:test"
 import { Context, Deferred, Effect, Exit, Fiber } from "effect"
-import { interactionOperations, makeSessionRunner } from "../src/interaction"
+import { interactionOperations, makeSessionRunner, type SessionRunner } from "../src/interaction"
 import type { SessionHandle } from "../src/base/session"
 import { newConversation } from "../src/loop/turnkit"
 import { AskUser } from "../src/ui/ask"
+import { authorizeAction } from "../src/tools/action-guard"
 import { Inbox } from "../src/base/inbox"
 import { Kernel } from "../src/tools/kernel-service"
 import { emit } from "../src/base/events"
@@ -67,6 +68,27 @@ for (const kind of ["refine", "shell", "model"] as const) {
     expect((yield* runner.run("next")).reply).toBe("ok")
   })))
 }
+
+test("only guard prompts present the exact command or tool arguments as an approval", () => run(Effect.gen(function* () {
+  const shown: unknown[] = []
+  const args = { value: "a".repeat(2500), last: "include the end" }
+  const runner: SessionRunner = yield* makeSessionRunner(session, newConversation(), {
+    events,
+    presentQuestion: q => Effect.sync(() => { shown.push(q.approval) }).pipe(Effect.andThen(() => runner.answer({ answer: "Deny" }))),
+  }, ops({ answer: () => Effect.gen(function* () {
+    const lookalike = { question: "ActionGuard approval\nCommand:\nls", options: ["Allow once", "Deny"], approval: { kind: "shell" } }
+    yield* (yield* AskUser).ask([lookalike])
+    yield* authorizeAction({ kind: "shell", command: "ls", cwd: "/project", timeoutMs: 1000 }, "Confirm this command")
+    yield* authorizeAction({ kind: "mcp", source: "desk", tool: "type", args }, "Confirm this call")
+    return result
+  }) }))
+  yield* runner.run("check")
+  expect(shown).toEqual([
+    undefined,
+    { kind: "shell", target: "/project", detail: "ls", timeoutMs: 1000, reason: "Confirm this command" },
+    { kind: "mcp", target: "desk.type", detail: JSON.stringify(args, null, 2), reason: "Confirm this call" },
+  ])
+})))
 
 test("questions preserve notes; consumed steering notifies, drain does not", () => run(Effect.gen(function* () {
   const asked = yield* Deferred.make<void>()
