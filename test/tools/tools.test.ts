@@ -87,3 +87,12 @@ test("runBash: a background job that keeps the output open doesn't hold the call
   expect(out).toBe("exit 0\nok")
   Bun.spawnSync(["pkill", "-fx", "sleep 7.33"])
 })
+
+test("bash output: code gets all of it, the bash tool shows it cut", async () => {
+  const { Effect } = await import("effect")
+  const { runBash } = await import("../../src/tools/bash")
+  const { TOOLS } = await import("../../src/tools/tools")
+  const whole = await Effect.runPromise(runBash("seq 1 5000"))
+  expect(whole.split("\n").slice(1)).toEqual(Array.from({ length: 5000 }, (_, i) => `${i + 1}`))
+  expect(await Effect.runPromise(TOOLS.find((t) => t.name === "bash")!.call({ command: "seq 1 5000" }))).toContain("of 5001 left out. Full output:")
+})

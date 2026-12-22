@@ -7,6 +7,7 @@ import { withAsking } from "../integrations/herdr"
 import type { AskUserArgs } from "../system-two/systemtwo"
 import { loadChecks } from "../learning/checks"
 import { explore, packFiles } from "../system-one/explore"
+import { truncateMiddle } from "../tools/bash"
 import { Kernel } from "../tools/kernel-service"
 import { emit } from "../base/events"
 import { makeHost, makeKernelHook } from "./kernel"
@@ -240,5 +241,5 @@ export const libraryStep = (name: string, dir: string): Step => (ctx, state) =>
     if (state.offered.systemOne.includes(name)) record(dir, { session: ctx.session.id, turn: state.turn, tool: name, for: "systemOne", event: "used", ok: r.status === "ok" && !empty })
     if (r.status !== "ok") return { reply: `${name} ${r.status}: ${r.summary.slice(0, 1000)}`, outcome: "failed" }
     if (empty) return { reply: `${name} ran but gave no answer (${String(r.value).slice(0, 100) || "empty"})`, outcome: "failed" }
-    return { reply: typeof r.value === "string" ? r.value : JSON.stringify(r.value, null, 1), outcome: "ok", answer: true }
+    return { reply: truncateMiddle(typeof r.value === "string" ? r.value : JSON.stringify(r.value, null, 1)), outcome: "ok", answer: true }
   })

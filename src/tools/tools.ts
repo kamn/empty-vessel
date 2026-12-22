@@ -2,7 +2,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { dirname } from "node:path"
 import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
-import { BASH_TIMEOUT_SECONDS, MAX_BYTES, MAX_LINES, runBash } from "./bash"
+import { BASH_TIMEOUT_SECONDS, MAX_BYTES, MAX_LINES, runBash, truncateMiddle } from "./bash"
 import { jsonSchemaFor } from "../base/json-schema"
 
 // A tool System Two can call: a name, a description the model reads, the JSON schema of its arguments,
@@ -40,7 +40,7 @@ const bashTool = defineTool(
     command: Schema.String.annotate({ description: "Shell command to run" }),
     timeout: Schema.optionalKey(Schema.Finite.annotate({ description: `Timeout in seconds (default ${BASH_TIMEOUT_SECONDS})` })),
   }),
-  ({ command, timeout }) => runBash(command, (timeout ?? BASH_TIMEOUT_SECONDS) * 1000),
+  ({ command, timeout }) => runBash(command, (timeout ?? BASH_TIMEOUT_SECONDS) * 1000).pipe(Effect.map(truncateMiddle)),
 )
 
 // Lines `offset`… of a file, within `limit` and the 2000-line / 50KB caps; says where to continue if there's more.

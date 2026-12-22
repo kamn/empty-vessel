@@ -53,8 +53,9 @@ export const collapseCarriageReturns = (text: string) =>
 
 // Run a shell command only after ActionGuard authorizes its exact proposal. With no configured guard, behavior is unchanged.
 // This policy boundary is not OS isolation: use a sandbox/container for that.
-// Returns the exit code plus the output as text, stopped after `timeoutMs`, trimmed to the limits above,
-// so one huge or endless command can't flood the LLM's context or hang the turn.
+// Returns the exit code plus the whole output as text, stopped after `timeoutMs`: code reads it (a cell's bash(), git's
+// output in scope.ts), and a cut would make it silently wrong. Whoever shows it to a model or the user cuts it
+// (truncateMiddle).
 // A command's time limit unless it says otherwise: long enough for a repo's tests or build (30 s cut real runs short, and
 // the model reran the same batch, which timed out again).
 export const BASH_TIMEOUT_SECONDS = 120
@@ -127,5 +128,5 @@ const executeBash = ({ command, timeoutMs, cwd }: Extract<Action, { kind: "shell
     // A timeout says what to do next: rerunning the same command only times out again.
     const limit = timeoutMs / 1000
     const stopped = ` (timed out after ${limit}s and was stopped; background jobs it started are still running. What it printed until then is below. To let it run longer, give it a longer timeout, e.g. bash(command, ${limit * 4}) in a cell; or split it into shorter commands)`
-    return `exit ${code}${timedOut ? stopped : ""}\n${truncateMiddle(text)}`
+    return `exit ${code}${timedOut ? stopped : ""}\n${text}`
   }).pipe(Effect.orElseSucceed(() => `could not run: ${command}`))

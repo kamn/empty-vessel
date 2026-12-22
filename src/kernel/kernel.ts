@@ -298,7 +298,8 @@ export const makeKernel = (given: KernelOptions) => {
       }
 
       const r = yield* runInWorker(options, file, withSources, worker, beforeCall)
-      if (r.error !== undefined) return save({ n, status: r.timedOut ? "timeout" : "error", defines: [], summary: r.error, logs: r.logs, error: r.error })
+      // An error can carry a command's whole output (throw new Error(yield* bash(…))): its start and end are shown.
+      if (r.error !== undefined) return save({ n, status: r.timedOut ? "timeout" : "error", defines: [], summary: r.error.length > 50_000 ? `${r.error.slice(0, 15_000)}\n[…]\n${r.error.slice(-35_000)}` : r.error, logs: r.logs, error: r.error })
 
       const value = r.value === undefined ? undefined : JSON.parse(r.value)
       if (r.ran) writeFileSync(`${options.dir}/results/${n}.json`, r.value ?? "null")

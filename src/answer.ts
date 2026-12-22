@@ -5,6 +5,7 @@ import { systemTwoServices } from "./loop/systems"
 import { type Agent, applyAgent, listAgents, loadAgent } from "./base/agents"
 import { SystemOne } from "./system-one/systemone"
 import type { SessionHandle } from "./base/session"
+import { truncateMiddle } from "./tools/bash"
 import { Kernel } from "./tools/kernel-service"
 import { type Totals, Usage } from "./base/usage"
 import { turn } from "./loop/turn"
@@ -117,7 +118,7 @@ export const userCommand = (session: SessionHandle, conversation: Conversation, 
   Effect.gen(function* () {
     // Run where the agent works (the kernel's world: the same files it sees), whatever the kernel grants the agent:
     // the grants are for empty-vessel's systems, and this is your own command.
-    const output = yield* (yield* Kernel).exec(command, SHELL_TIMEOUT_MS).pipe(Effect.catch((e) => Effect.succeed(`the command couldn't run: ${e}`)))
+    const output = yield* (yield* Kernel).exec(command, SHELL_TIMEOUT_MS).pipe(Effect.map(truncateMiddle), Effect.catch((e) => Effect.succeed(`the command couldn't run: ${e}`)))
     if (!share) return output
 
     const user = `! ${command}`
