@@ -34,8 +34,8 @@ const defineTool = <S extends Schema.Top & { readonly DecodingServices: never }>
 
 const bashTool = defineTool(
   "bash",
-  "Run a shell command in the project folder. Returns the exit code and output. Output is truncated to the last 2000 lines " +
-    "or 50KB (whichever is hit first); if truncated, the full output is saved to a temp file and its path is given.",
+  "Run a shell command in the project folder. Returns the exit code and output. Output over 2000 lines or 50KB keeps its start " +
+    "and end; the full output is saved to a temp file and its path is given. Background jobs (cmd &) keep running.",
   Schema.Struct({
     command: Schema.String.annotate({ description: "Shell command to run" }),
     timeout: Schema.optionalKey(Schema.Finite.annotate({ description: `Timeout in seconds (default ${BASH_TIMEOUT_SECONDS})` })),
@@ -116,7 +116,30 @@ export const applyEdits = (text: string, path: string, edits: ReadonlyArray<{ ol
 
   let result = text
   for (const { start, end, newText } of [...spans].reverse()) result = result.slice(0, start) + newText + result.slice(end) // back to front: earlier positions stay valid
-  return { result, lines: spans.map(({ start }) => text.slice(0, start).split("\n").length) }
+  return { result, lines: spans.map(({ start }) => text.slice(0, start).split("\n").length), diff: changedLines(text, spans) }
+}
+
+// What an edit changed, so the model can check it without reading the file again: for each edit, the whole lines it
+// touched before (-) and after (+), under the line number they start at. Cut at 3000 characters.
+const DIFF_CHARS = 3000
+const changedLines = (text: string, spans: ReadonlyArray<{ start: number; end: number; newText: string }>) => {
+  let shift = 0 // how far earlier edits moved this one's position in the new text
+  const parts: Array<string> = []
+
+  for (const { start, end, newText } of spans) {
+    const lineStart = text.lastIndexOf("\n", start - 1) + 1
+    const nextBreak = text.indexOf("\n", end)
+    const lineEnd = nextBreak === -1 ? text.length : nextBreak
+    const before = text.slice(lineStart, lineEnd)
+    const after = text.slice(lineStart, start) + newText + text.slice(end, lineEnd)
+    const line = text.slice(0, start).split("\n").length + shift
+    const mark = (sign: string, s: string) => (s === "" ? [] : s.split("\n").map((l) => `${sign} ${l}`))
+    parts.push([`@@ line ${line}`, ...mark("-", before), ...mark("+", after)].join("\n"))
+    shift += newText.split("\n").length - text.slice(start, end).split("\n").length
+  }
+
+  const diff = parts.join("\n")
+  return diff.length <= DIFF_CHARS ? diff : `${diff.slice(0, DIFF_CHARS)}\n[... diff cut; read the file to see the rest]`
 }
 
 const editTool = defineTool(
@@ -138,7 +161,7 @@ const editTool = defineTool(
         const applied = applyEdits(text, path, edits)
         if ("error" in applied) return Effect.succeed({ ok: false, text: applied.error! })
         return Effect.tryPromise({ try: () => writeFile(path, applied.result!), catch: (e) => e }).pipe(
-          Effect.as({ ok: true, text: `Successfully replaced ${edits.length} block(s) in ${path} (at line${applied.lines!.length === 1 ? "" : "s"} ${applied.lines!.join(", ")}).` }),
+          Effect.as({ ok: true, text: `Edited ${path} (${edits.length} replacement${edits.length === 1 ? "" : "s"}). Changed lines (- old, + new):\n${applied.diff!}` }),
         )
       }),
       Effect.catch((e) => Effect.succeed({ ok: false, text: `could not edit ${path}: ${e instanceof Error ? e.message : String(e)}` })),
