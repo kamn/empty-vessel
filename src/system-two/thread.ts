@@ -7,7 +7,7 @@ type Item = { readonly type?: string; readonly role?: string; readonly call_id?:
 
 // Where the last turn starts: the last message from the user. Everything from there on is kept as it is. Messages the
 // loop adds in the middle of a run (the user steering, a jobs reminder, a tool's images, a stop note) don't start a turn.
-const MID_RUN = ["[The user, while you work:", "Before you finish: these sub-agent jobs", "The images the tool calls above returned:", "(The user stopped your work"]
+const MID_RUN = ["[The user, while you work:", "Before you finish: these sub-agent jobs", "The images the tool calls above returned:", "The images in the user's message above:", "(The user stopped your work"]
 export const lastTurnStart = (thread: ReadonlyArray<unknown>) => {
   for (let i = thread.length - 1; i >= 0; i--) {
     const item = thread[i] as Item

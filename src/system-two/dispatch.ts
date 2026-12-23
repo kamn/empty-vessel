@@ -2,6 +2,7 @@ import { Replay } from "../base/replay"
 import { FILE_FEEDBACK, KERNEL_PASSTHROUGH } from "../kernel/instructions-marker"
 import { Effect, Option, Schema } from "effect"
 import { emit } from "../base/events"
+import { imagesIn } from "../base/images"
 import { CurrentSession } from "../base/session"
 import { exitOf, lessonIn } from "../base/lessons"
 import { chartTable, Delivery, deliveryError } from "../base/delivery"
@@ -24,12 +25,12 @@ export type Ended = { readonly answer: string; readonly done: boolean; readonly 
 // start, then each tell_user or progress reminder), by `now` (a clock tests can set).
 // `failed`: this run's commands that failed, and `lessons`: the setup lessons already suggested (lessonNote).
 // `started`: when the run began. `limits`: what the backend caps the run at, shown to System Two with every tool result
-// (limitsNote); none: nothing shown.
-export type CallState = { pruning: boolean; readonly stash: Map<string, string>; told: number; readonly now: () => number; readonly failed: Array<string>; readonly lessons: Set<string>; readonly started: number; limits?: Limits }
+// (limitsNote); none: nothing shown. `attached`: images in what the user said mid-run, for the backend to send along.
+export type CallState = { pruning: boolean; readonly stash: Map<string, string>; told: number; readonly now: () => number; readonly failed: Array<string>; readonly lessons: Set<string>; readonly started: number; readonly attached: Array<string>; limits?: Limits }
 // `round` (1-based) and `size` (the last request's input tokens) only where the backend runs the request loop itself.
 export type Limits = { round?: number; maxRounds?: number; limitMs?: number; size?: number }
 
-export const newCallState = (stash: Map<string, string> = new Map(), now = Date.now): CallState => ({ pruning: true, stash, told: now(), now, failed: [], lessons: new Set(), started: now() })
+export const newCallState = (stash: Map<string, string> = new Map(), now = Date.now): CallState => ({ pruning: true, stash, told: now(), now, failed: [], lessons: new Set(), started: now(), attached: [] })
 
 // The tools System Two is given, for any backend to present its own way (Codex: function definitions; claude -p: an
 // MCP server's tool list): each one's name, what System Two is told about it, and its arguments as JSON schema. The
@@ -206,6 +207,7 @@ export const callTool = (name: string, parsed: unknown, hooks: Hooks, state: Cal
     // progress reminder.
     const output = yield* afterCommand(name, parsed, result.output, hooks, state)
     const said = hooks.inbox ? yield* hooks.inbox : []
+    state.attached.push(...imagesIn(said.join("\n"), "/").images.map((i) => i.path))
     const scope = hooks.scope ? yield* hooks.scope() : undefined
     const lesson = yield* lessonNote(name, parsed, result.output, hooks, state)
     const notes = [fromUser(said), scope, lesson, progressReminder(hooks, state), limitsNote(state)].filter(Boolean)

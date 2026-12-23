@@ -1,4 +1,4 @@
-# empty-vessel core 0.0.42
+# empty-vessel core 0.0.43
 # Written by scripts/core-api.ts; checked by test/core-api.test.ts. Edit src/core.ts, not this.
 
 ## Action (src/tools/action-guard)
@@ -62,6 +62,7 @@ export type CallState = {
     readonly failed: Array<string>;
     readonly lessons: Set<string>;
     readonly started: number;
+    readonly attached: Array<string>;
     limits?: Limits;
 };
 
