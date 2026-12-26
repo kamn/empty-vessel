@@ -130,6 +130,20 @@ export const makeHost = (ctx: Ctx, services: Context.Context<Needs>, home = EMPT
     // sub-agent's to this turn's jobs.
     cancel: (id: unknown) => String(id).startsWith(TIMER) || String(id).startsWith(DETACHED) ? Context.get(services, Timers).cancel(String(id)) : ctx.conversation.jobs.cancel(String(id)),
     jobs: () => Context.get(services, Timers).list.pipe(Effect.map((timers) => ({ ...ctx.conversation.jobs.list(), ...timers }))),
+    responsibilities: (args: unknown) => Effect.suspend(() => {
+      const agent = Context.get(services, Timers)
+      if (!agent.responsibilities) return Effect.fail(new Error("This host has no responsibility monitor"))
+      if (ctx.depth !== 0 || agent.origin() !== "user" || !has(ctx.config.kernel.tools, "agents"))
+        return Effect.fail(new Error("Responsibilities require a direct user turn with the agents grant"))
+      return agent.responsibilities(args)
+    }),
+    add_to_inbox: (text: unknown) => Effect.suspend(() => {
+      const agent = Context.get(services, Timers)
+      if (!agent.addToInbox) return Effect.fail(new Error("This host has no decision Inbox"))
+      if (ctx.depth !== 0 || !has(ctx.config.kernel.tools, "agents") || !["user", "cron"].includes(agent.origin() ?? "")) return Effect.fail(new Error("Only a main user or scheduled turn can ask an Inbox question"))
+      if (typeof text !== "string" || !text.trim() || text.length > 8000) return Effect.fail(new Error("Provide 1–8000 characters of question text"))
+      return agent.addToInbox(text.trim())
+    }),
     // A reminder ({ at }) or a recurring job ({ cron, tz }) that runs `prompt` as a new turn of this session (src/loop/jobs.ts
     // Timers). Refused in a run that a job or a detached sub-agent started: jobs can't make more jobs (R17).
     schedule: (arg: unknown) => Effect.suspend(() => {
@@ -209,7 +223,7 @@ export const makeHost = (ctx: Ctx, services: Context.Context<Needs>, home = EMPT
       const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : undefined)
       const args: PastArgs = { mode, query: typeof a.query === "string" ? a.query : undefined, session: typeof a.session === "string" ? a.session : undefined, seq: num(a.seq), window: num(a.window),
         limit: num(a.limit) !== undefined && num(a.limit)! > 0 ? num(a.limit) : undefined, allProjects: a.allProjects === true, summarize: a.summarize === true }
-      return pastSessions(args, { cwd: process.cwd(), exclude: ctx.session.key.split("/")[1] }).pipe(Effect.provideContext(services))
+      return pastSessions(args, { cwd: process.cwd(), exclude: ctx.session.key.split("/")[1], chat: ctx.conversation.mainChat ? ctx.session.id : undefined }).pipe(Effect.provideContext(services))
     },
     ...Object.fromEntries(GRAPH_ACTIONS.map((action) => [`graph.${action}`, graphCall(ctx, services, action)])),
     // An image from the configured API (src/base/media.ts), kept with this session's kernel; the cell gets its path.

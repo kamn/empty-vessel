@@ -2,7 +2,11 @@ import { Context, Effect, Layer } from "effect"
 import { ActionGuard, combineActionGuards } from "../tools/action-guard"
 import { Config, ConfigError } from "../base/config"
 import type { Plugin, Provides } from "./plugin"
-import { memoryLimits, memoryOnStore, notesPull } from "../base/memory"
+import { detailsFor, observationDetail, type Detail } from "../base/memory-knowledge"
+import { Store } from "../base/store"
+import { memoryNetwork, sourceName } from "../base/memory-network"
+import { factsIn, GraphMemory, type GraphWhy } from "../base/graph-memory"
+import { Memory, memoryLimits, memoryOnStore, notesPull, SCOPES, usedChars } from "../base/memory"
 import type { PluginSetup } from "../base/plugin-setup"
 import { diskStore } from "../base/store"
 import { FakeSystemOne } from "../system-one/systemone"
@@ -10,7 +14,7 @@ import { FakeAsk } from "../system-two/ask"
 import { FakeFill } from "../system-two/fill"
 import { FakeSystemTwo } from "../system-two/systemtwo"
 import { claude } from "./claude"
-import { graph } from "./graph"
+import { graph, graphOnStore } from "./graph"
 import { codex } from "./codex"
 import { jev, jevMock } from "./jev"
 import { openai, openaiAs } from "./openai"
@@ -133,5 +137,76 @@ export const FillFromConfig = Layer.unwrap(chosen("systemTwo").pipe(Effect.map((
 export const AskFromConfig = Layer.unwrap(chosen("systemTwo").pipe(Effect.map((p) => p.ask)))
 // The store, and the memory kept in it: together, since the memory needs the store.
 export const StoreAndMemoryFromConfig = Layer.unwrap(chosen("memory")).pipe(Layer.provideMerge(Layer.unwrap(chosen("store"))))
+// Show the provenance of visible facts without shipping session excerpts, paths or other projects' facts.
+const evidenceFor = (evidence: GraphWhy["evidence"]) => {
+  const groups = new Map<string, { source: string; type: "supports" | "contradicts"; count: number }>()
+
+  for (const edge of evidence) {
+    const source = sourceName(edge.source?.id)
+    const key = source + edge.type
+    const group = groups.get(key) ?? { source, type: edge.type, count: 0 }
+    group.count++
+    groups.set(key, group)
+  }
+
+  return [...groups.values()]
+}
+
+// Read entries and metadata in one transaction so edits cannot shift a link onto the wrong fact.
+// Older clients still receive the original entries array.
+const readGraph = (details: boolean) => Effect.gen(function* () {
+  const store = yield* Store
+  const graph = yield* GraphMemory
+  const files = yield* graph.files
+  const project = files.find(f => f.scope === "project")!.filter.project!
+  const agent = files.find(f => f.scope === "agent")!.filter.agent ?? null
+  const data = yield* graph.use(ops => {
+    const items: Parameters<typeof memoryNetwork>[0] = []
+    const scopes = SCOPES.map(scope => {
+      const visible = factsIn(ops, files.find(file => file.scope === scope)!.filter)
+      const facts = visible.map(f => {
+        const evidence = ops.why(f.id)?.evidence ?? []
+        items.push({ id: f.id, text: f.text, scope, evidence })
+        return { id: f.id, status: f.status, learnedAt: f.learned_at, evidence: evidenceFor(evidence) }
+      })
+      return { scope, entries: visible.map(f => f.text), facts }
+    })
+    const ids = new Set(items.flatMap(f => f.evidence.filter(e => e.source).map(e => e.fact.id)))
+    const observations = details ? detailsFor(ops, ids, project, agent) : []
+    return { items, scopes, observations, relations: ops.relations?.(items.map(f => f.id)) ?? [] }
+  })
+
+  // No file reads while holding a SQLite transaction.
+  const excerpts = new Map<string, Detail>()
+  for (const f of data.observations) {
+    const detail = observationDetail(f, project, agent, store.folder)
+    if (detail) excerpts.set(f.id, detail)
+  }
+  return { scopes: data.scopes, network: memoryNetwork(data.items, data.relations, details ? excerpts : undefined) }
+})
+
+// A client's attached project can differ from the host's working directory.
+export const readMemory = (root: string, details = false) => Effect.gen(function* () {
+  const { memory } = yield* Config
+  const backend = memory.use
+  const store = Layer.unwrap(chosen("store"))
+  if (backend === "graph") {
+    const view = yield* readGraph(details).pipe(Effect.provide(graphOnStore(root)), Effect.provide(store))
+    return { backend, ...view }
+  }
+  if (backend !== "notes") return yield* new ConfigError({ message: "This memory provider does not support browsing." })
+
+  const limits = memoryLimits(memory)
+  const scopes = yield* Effect.gen(function* () {
+    const service = yield* Memory
+    return yield* Effect.forEach(SCOPES, (scope) => Effect.gen(function* () {
+      const entries = yield* service.entries(scope)
+      return { scope, entries: entries.map(line => line.replace(/^- /, "")), used: usedChars(entries), limit: limits[scope] }
+    }))
+  }).pipe(Effect.provide(memoryOnStore(root, limits)), Effect.provide(store))
+
+  return { backend, scopes }
+}).pipe(Effect.provide(Config.layer))
+
 // System Two in words, for the start of a session: long and short.
 export const describeSystemTwo = chosen("systemTwo").pipe(Effect.map((p) => p.describe))

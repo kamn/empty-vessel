@@ -1,3 +1,4 @@
+import { Replay } from "../base/replay"
 import { Effect } from "effect"
 import { MemoryPull, type PullCandidate, type PullUsage } from "../base/memory"
 import { type Ctx, timed } from "./turnkit"
@@ -15,8 +16,14 @@ export type Pulled = { readonly shown: ReadonlyArray<string>; readonly picked: R
 
 // No memory offering candidates, or none, or System One failing: undefined, and the turn goes on as it would have.
 // `limits`: to try other budgets; the defaults are the constants above.
-export const pull = (ctx: Ctx, goal: string, limits: { readonly facts?: number; readonly chars?: number } = {}) =>
+export const pull = (ctx: Pick<Ctx, "usage" | "systemOne">, goal: string, limits: { readonly facts?: number; readonly chars?: number } = {}) =>
   Effect.gen(function* () {
+    const forced = (yield* Replay)?.forced
+    if (forced) {
+      const picked = forced.map((text, i) => ({ text, id: `explicit:${i}` }))
+      return { shown: picked.map(f => f.id), picked }
+    }
+
     const { candidates } = yield* MemoryPull
     if (!candidates) return undefined
     const shown = (yield* candidates(goal)).filter((c) => !NEVER.has(c.kind ?? "")).slice(0, MAX_CANDIDATES)
@@ -37,7 +44,7 @@ export const pull = (ctx: Ctx, goal: string, limits: { readonly facts?: number; 
     }
 
     yield* Effect.logDebug(`pull ${JSON.stringify({ shown: shown.length, picked: picked.map((c) => c.id), scores })}`)
-    return { shown: shown.map((c) => c.id), picked } satisfies Pulled
+    return { shown: shown.flatMap(c => c.citations ?? [c.id]), picked } satisfies Pulled
   }).pipe(Effect.catchCause(() => Effect.succeed(undefined)))
 
 // At the turn's end (KTD18): what the pull showed and picked, and how the turn went, to the memory that offered them.
@@ -45,5 +52,5 @@ export const pull = (ctx: Ctx, goal: string, limits: { readonly facts?: number; 
 export const reportPull = (pulled: Pulled | undefined, outcome: PullUsage["outcome"]) =>
   Effect.gen(function* () {
     const { reportUsage } = yield* MemoryPull
-    if (pulled && reportUsage) yield* reportUsage({ shown: pulled.shown, picked: pulled.picked.map((c) => c.id), outcome })
+    if (pulled && reportUsage) yield* reportUsage({ shown: pulled.shown, picked: pulled.picked.flatMap(c => c.citations ?? [c.id]), outcome })
   }).pipe(Effect.catchCause(() => Effect.void))

@@ -19,7 +19,7 @@ export type TelegramDependencies = {
   transcribe?: (path: string) => Effect.Effect<string, Error>
 }
 type Update = { update_id: number; message?: {
-  message_id?: number; text?: string; caption?: string
+  message_id?: number; text?: string; caption?: string; reply_to_message?: { message_id?: number; from?: { id?: number }; text?: string }
   photo?: ReadonlyArray<{ file_id: string; file_size?: number; width: number; height: number }>
   document?: { file_id: string; file_name?: string; file_size?: number; mime_type?: string }
   voice?: { file_id: string; file_size?: number }; audio?: { file_id: string; file_name?: string; file_size?: number }
@@ -130,7 +130,7 @@ export const makeTelegramChannel = (options: TelegramOptions, dependencies: Tele
     return path === undefined ? undefined : yield* dependencies.transcribe(path)
   }).pipe(Effect.catch((error) => send(`Could not use the voice note: ${error.message}`).pipe(Effect.as(undefined))))
 
-  const listen = (onMessage: (message: { text: string; requestId?: string; voice?: true }) => Effect.Effect<void>) => listening.withPermits(1)(Effect.gen(function* () {
+  const listen = (onMessage: (message: { text: string; requestId?: string; voice?: true; replyTo?: number; quotedQuestion?: true }) => Effect.Effect<void>) => listening.withPermits(1)(Effect.gen(function* () {
     while (true) {
       const updates = yield* api.call<Update[]>("getUpdates", {
         offset: state.get().offset, timeout: 25, allowed_updates: ["message"],
@@ -150,9 +150,16 @@ export const makeTelegramChannel = (options: TelegramOptions, dependencies: Tele
           message.from && message.from.is_bot === false && String(message.from.id) === options.allowedUserId) {
           const requestId = Number.isSafeInteger(message.message_id) ? `tg:${options.allowedChatId}:${message.message_id}` : undefined
 
+          const parent = message.reply_to_message
+          const replyTo = parent?.message_id
+          // This hint only rejects stale replies after outbox retention. It
+          // never authorizes a reply. The host checks the live message ID.
+          const quoted = parent?.from?.id === bot.id && typeof parent.text === "string" &&
+            /(?:^|\n)\/answer \S{1,100} <text>\s*$/.test(parent.text)
+          const reply = Number.isSafeInteger(replyTo) ? { replyTo, ...(quoted ? { quotedQuestion: true as const } : {}) } : {}
           if (message.voice || message.audio) {
             const text = yield* hear(message)
-            if (text) yield* onMessage({ text, requestId, voice: true })
+            if (text) yield* onMessage({ text, requestId, voice: true, ...reply })
           } else if (message.photo || message.document) {
             const attached = yield* media.receive(message).pipe(Effect.catch(() =>
               send("Could not receive attachment. Try a smaller photo or document (up to 20 MB).").pipe(Effect.as(undefined)),
@@ -160,7 +167,7 @@ export const makeTelegramChannel = (options: TelegramOptions, dependencies: Tele
             // Captions are prompts, never host commands such as /stop or !shell.
             if (attached) yield* onMessage({ text: `Attachment received:\n${attached}`, requestId })
           } else if (typeof message.text === "string" && message.text.length > 0) {
-            yield* onMessage({ text: message.text, requestId })
+            yield* onMessage({ text: message.text, requestId, ...reply })
           }
         }
 

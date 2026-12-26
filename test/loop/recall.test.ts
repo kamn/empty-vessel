@@ -192,7 +192,7 @@ test("the kernel's pastSessions: only known fields reach it, this conversation's
   const cwd = process.cwd() // the host searches the project it runs in
   session(home, "01-earlier", cwd, [["user", "the flamingo plan", 1]])
   session(home, "02-current", cwd, [["user", "flamingo again?", 2]])
-  const ctx = { session: { key: "sessions/02-current" } } as unknown as Ctx
+  const ctx = { session: { key: "sessions/02-current" }, conversation: {} } as unknown as Ctx
   const call = (arg: unknown) => Effect.runPromise(Effect.gen(function* () {
     const host = makeHost(ctx, (yield* Effect.context<Store | Reviewer>()) as never)
     return yield* host.pastSessions!(arg) as Effect.Effect<PastResult, Error>

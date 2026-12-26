@@ -110,3 +110,13 @@ test("collapsed titles fit the display while expanded titles retain every word",
   }
   expect(line.summary).toBe(summary)
 })
+
+test("shortening a large result cannot remove the host's file failure summary", async () => {
+  const prefix = "cell 1: ok\nFile operations: 1 failed or unconfirmed | edit price.ts — no match\n"
+  const long = prefix + "a".repeat(9000)
+  const hooks: Hooks = { kernel: () => Effect.succeed(long), prune: () => Effect.succeed("abridged") }
+  const state = newCallState()
+  const result = await Effect.runPromise(callTool("kernel", { code }, hooks, state))
+  expect(result).toMatchObject({ output: expect.stringContaining(prefix + "abridged") })
+  expect(state.stash.get("out1")).toBe(long)
+})

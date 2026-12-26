@@ -1,7 +1,7 @@
 import { randomUUIDv7 } from "bun"
 import { Effect, Layer, Option } from "effect"
 import { emit } from "../base/events"
-import { imageItem } from "../base/images"
+import { imageItem, imagesIn } from "../base/images"
 import { savedImages } from "../kernel/mcp"
 import type { Tokens } from "../base/usage"
 import { callTool, fromUser, jobsReminder, newCallState, systemTwoTools } from "./dispatch"
@@ -44,7 +44,7 @@ export type Model = { readonly name: string; readonly complete: (request: ModelR
 
 // Thread items, in the core's format.
 export const userItem = (text: string, images: ReadonlyArray<unknown> = []) => ({ role: "user", content: [{ type: "input_text", text }, ...images] })
-const said = (text: string) => ({ type: "message", role: "assistant", content: [{ type: "output_text", text }] })
+export const said = (text: string) => ({ type: "message", role: "assistant", content: [{ type: "output_text", text }] })
 
 const addUsage = (total: Required<Tokens>, u: Required<Tokens>) => ({ input: total.input + u.input, cached: total.cached + u.cached, output: total.output + u.output, thinking: total.thinking + u.thinking })
 
@@ -87,7 +87,7 @@ export const systemTwoFromModel = (model: Model, maxRounds: number) => {
           const steered = hooks.inbox && round < maxRounds - 1 ? yield* hooks.inbox : []
           if (steered.length) {
             if (reply.text.trim()) yield* emit("note", hooks.depth ?? 0, reply.text)
-            thread.push(userItem(fromUser(steered)))
+            thread.push(userItem(fromUser(steered), imagesIn(steered.join("\n"), "/").images.map((i) => imageItem(i.path))))
             continue
           }
 
@@ -126,6 +126,8 @@ export const systemTwoFromModel = (model: Model, maxRounds: number) => {
         // Images a tool returned (an MCP screenshot): a tool result is text only, so they follow it as the user's,
         // after all of this round's results (a call's result must follow its call).
         if (images.length) thread.push(userItem("The images the tool calls above returned:", images.map(imageItem)))
+        const attached = state.attached.splice(0)
+        if (attached.length) thread.push(userItem(`The images in the user's message above: ${attached.join(", ")}`, attached.map(imageItem)))
       }
     })
 

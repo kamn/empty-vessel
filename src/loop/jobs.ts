@@ -97,6 +97,8 @@ const NO_DETACH = "spawn({ detach: true }) needs the background agent (empty-ves
 export type MachineTask = { readonly id: string; readonly task: string; readonly machine: string; readonly folder?: string; readonly parentKey: string }
 export type TimerService = {
   readonly origin: () => string | undefined
+  readonly addToInbox?: (text: string) => Effect.Effect<string, Error>
+  readonly responsibilities?: (args: unknown) => Effect.Effect<string, Error>
   readonly schedule: (args: unknown) => Effect.Effect<string, Error>
   readonly detach: (task: string) => Effect.Effect<string, Error>
   readonly list: Effect.Effect<Readonly<Record<string, { task: string; status: string }>>, Error>

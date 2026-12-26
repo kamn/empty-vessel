@@ -7,7 +7,8 @@ import { stopped } from "../../src/answer"
 import { makeSession } from "../../src/base/session"
 import { diskStore } from "../../src/base/store"
 import { Usage } from "../../src/base/usage"
-import { cellsBeforeRules, kernelBriefing, loadConversation, olderCellsNote, saveConversation, switchConversation, takeoverNote, useSystemTwo } from "../../src/loop/resume"
+import { withUnsent } from "../../src/plugins/claude/claude"
+import { freshSession, startChatTurn, cellsBeforeRules, kernelBriefing, loadConversation, olderCellsNote, saveConversation, switchConversation, takeoverNote, useSystemTwo } from "../../src/loop/resume"
 import { newConversation } from "../../src/loop/turnkit"
 
 const line = (o: object) => JSON.stringify(o)
@@ -259,4 +260,62 @@ test("a turn stopped before it wrote its message: the stop writes it, so resume 
   await Effect.runPromise(stopped(session, "second", conversation).pipe(Effect.provide(Usage.layer)))
 
   expect(loadConversation(session.dir).history).toEqual([{ user: "first", answer: "done" }, { user: "second", answer: "(stopped)" }])
+})
+
+test("Chat replay drops the old summary and tool traces, preserves steering and resumes only the active work", () => {
+  const dir = mkdtempSync(join(tmpdir(), "empty-vessel-session-"))
+  const records = [
+    { role: "user", text: "First question" }, { role: "steer", text: "Actually, use green" },
+    { role: "assistant", text: "Done" }, { role: "user", text: "Job", origin: "cron" }, { role: "assistant", text: "Result" },
+    { role: "given", text: "previous.txt" }, { role: "size", text: "156000" },
+    { role: "compact", thread: [{ role: "user", text: "old summary" }] },
+    { role: "thread", item: { type: "function_call_output", output: "old tool result" } },
+    { role: "user", text: "Next task", chatWindow: true },
+    { role: "thread", item: { role: "user", content: [{ type: "input_text", text: "current work" }] } },
+  ]
+  writeFileSync(join(dir, "main.jsonl"), records.map(line).join("\n") + "\n")
+  const c = loadConversation(dir)
+  expect(c.thread).toHaveLength(5)
+  expect(JSON.stringify(c.thread[0])).toContain("Actually, use green")
+  expect(JSON.stringify(c.thread[2])).toContain("origin: cron")
+  expect(JSON.stringify(c.thread[4])).toContain("current work")
+  expect(JSON.stringify(c.thread)).not.toContain("old ")
+  expect(c.saved.thread).toBe(5)
+  expect(c.size).toBeUndefined()
+  expect(c.files.size).toBe(0)
+  expect(c.unseen).toEqual([])
+})
+
+test("Chat switch and fresh Claude recovery use the same ten visible exchanges and keep corrections", () => {
+  const dir = mkdtempSync(join(tmpdir(), "empty-vessel-switch-"))
+  const rows = [
+    { role: "systemTwo", text: "claude" },
+    ...Array.from({ length: 11 }, (_, n) => [
+      { role: "user", text: "turn " + n + ".", chatWindow: true },
+      { role: "assistant", text: "ok" },
+    ]).flat(),
+    { role: "user", text: "Check status?", origin: "cron", chatWindow: true },
+    { role: "assistant", text: "Report available" },
+    { role: "user", text: "Quiet", origin: "cron", chatWindow: true },
+    { role: "assistant", text: "[SILENT]" },
+    { role: "user", text: "Summarize", chatWindow: true },
+    { role: "steer", text: "Only June" }, { role: "assistant", text: "Done" },
+    { role: "user", text: "Now?", chatWindow: true },
+    { role: "thread", item: { claudeSession: "provider" } },
+  ]
+  writeFileSync(join(dir, "main.jsonl"), rows.map(line).join("\n") + "\n")
+  const c = loadConversation(dir)
+  freshSession(c, dir, 50000)
+  const recovered = withUnsent(c.thread, "Now?")
+  switchConversation(c, dir)
+  const switched = c.takeover
+  c.backend = "codex"
+  startChatTurn(c)
+  for (const prompt of [recovered, switched, JSON.stringify(c.thread)]) {
+    expect(prompt).toContain("User follow-up: Only June")
+    expect(prompt).toContain("origin: cron")
+    expect(prompt).not.toContain("SILENT")
+    expect(prompt).not.toContain("turn 2.")
+    expect(prompt).toContain("turn 3.")
+  }
 })

@@ -6,6 +6,7 @@ import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
 import { ALL, type Grants, has } from "../base/grants"
+import type { ResponsibilityRequest } from "../base/responsibilities"
 import { outsideCaller } from "../kernel/guard"
 import { call, isPlainData, Sources } from "../kernel/runtime"
 import { type Choice, verdictFor, withUnclear } from "./judge-rules"
@@ -40,6 +41,8 @@ export class Agents extends Context.Service<Agents, {
   readonly wait: (ids: ReadonlyArray<string>, seconds: number) => Effect.Effect<Readonly<Record<string, JobView>>, Error>
   readonly cancel: (id: string) => Effect.Effect<string, Error>
   readonly jobs: Effect.Effect<Readonly<Record<string, { task: string; status: string }>>, Error>
+  readonly addToInbox: (text: string) => Effect.Effect<string, Error>
+  readonly responsibilities: (args: ResponsibilityRequest) => Effect.Effect<string, Error>
   readonly schedule: (args: ScheduleArgs) => Effect.Effect<string, Error>
 }>()("empty-vessel/Agents") {}
 export class Library extends Context.Service<Library, {
@@ -98,16 +101,27 @@ export class Random extends Context.Service<Random, { readonly next: Effect.Effe
 export { Sources }
 
 const tool = (name: string, args: object) => TOOLS.find((t) => t.name === name)!.call(args)
-const readOnly = (what: string) => Effect.succeed(`not done: files are read-only in this kernel (${what})`)
 // write and edit ask the host to record them first ($effect: the session's effect journal) and say how they went after.
 // One the host can't record (or a kernel with no journal) isn't done.
-const journaled = (what: "write" | "edit", path: string, act: Effect.Effect<string>) =>
-  call("$effect", { tool: what, path }).pipe(
-    Effect.matchEffect({
-      onFailure: (e) => Effect.succeed(`not done: the ${what} couldn't be recorded first (${e.message})`),
-      onSuccess: (id) => act.pipe(Effect.tap((outcome) => call("$effect", { id, outcome }).pipe(Effect.ignore))),
-    }),
-  )
+const journaled = (what: "write" | "edit", args: { path: string; content?: string; edits?: readonly unknown[] }, writable: boolean) => {
+  const { path } = args
+  if (!writable) {
+    const outcome = `not done: files are read-only in this kernel (${what} ${path})`
+    return call("$effect", { tool: what, path, refused: true }).pipe(Effect.ignore, Effect.as(outcome))
+  }
+  return call("$effect", { tool: what, path }).pipe(Effect.matchEffect({
+    onFailure: (e) => Effect.succeed(`not done: the ${what} couldn't be recorded first (${e.message})`),
+    onSuccess: (id) => {
+      // Match an exact retry without sending file contents to the journal.
+      let attempt: string | undefined
+      try { attempt = Bun.hash(JSON.stringify(args)).toString(16) } catch { /* schema error below */ }
+      return TOOLS.find((t) => t.name === what)!.execute(args).pipe(
+        Effect.tap(({ text, ok }) => call("$effect", { id, outcome: text, ok, attempt }).pipe(Effect.ignore)),
+        Effect.map(({ text }) => text),
+      )
+    },
+  }))
+}
 
 // The services, only those `g` grants (config.json's kernel.tools): one it doesn't isn't provided at all, so even a cell
 // that names it some other way (its key) gets nothing. Read-only files: write and edit say so instead of writing.
@@ -118,8 +132,8 @@ export const layerFor = (g: Grants) => Layer.mergeAll(
     read: (path, offset, limit) => tool("read", { path, ...(offset ? { offset } : {}), ...(limit ? { limit } : {}) }),
     skill: (args) => call("skill", args) as Effect.Effect<string, Error>,
     readText: (path) => Effect.tryPromise({ try: () => readFile(path, "utf8"), catch: (e) => new Error(`can't read ${path}: ${e}`) }),
-    write: (path, content) => (has(g, "write") ? journaled("write", path, tool("write", { path, content })) : readOnly(`write ${path}`)),
-    edit: (path, edits) => (has(g, "write") ? journaled("edit", path, tool("edit", { path, edits })) : readOnly(`edit ${path}`)),
+    write: (path, content) => journaled("write", { path, content }, has(g, "write")),
+    edit: (path, edits) => journaled("edit", { path, edits }, has(g, "write")),
   }))] : []),
   // Always ask the host. A cell replacing local Effect services cannot authorize its own command.
   ...(g.shell ? [Layer.succeed(Shell, Shell.of({ run: (command, timeout) =>
@@ -134,6 +148,8 @@ export const layerFor = (g: Grants) => Layer.mergeAll(
     wait: (ids, seconds) => call("wait", { ids, seconds }) as Effect.Effect<Readonly<Record<string, JobView>>, Error>,
     cancel: (id) => call("cancel", id) as Effect.Effect<string, Error>,
     jobs: call("jobs") as Effect.Effect<Readonly<Record<string, { task: string; status: string }>>, Error>,
+    addToInbox: (text) => call("add_to_inbox", text) as Effect.Effect<string, Error>,
+    responsibilities: (args) => call("responsibilities", args) as Effect.Effect<string, Error>,
     schedule: (args) => call("schedule", args) as Effect.Effect<string, Error>,
   }))] : []),
   ...(g.library ? [Layer.succeed(Library, Library.of({
@@ -186,6 +202,8 @@ export const spawn = (task: string, options?: SpawnOptions) => Agents.use((a) =>
 export const wait = (ids: string | ReadonlyArray<string>, seconds = 300) => Agents.use((a) => a.wait(typeof ids === "string" ? [ids] : ids, seconds))
 export const cancel = (id: string) => Agents.use((a) => a.cancel(id))
 export const jobs = () => Agents.use((a) => a.jobs)
+export const responsibilities = (args: ResponsibilityRequest) => Agents.use((a) => a.responsibilities(args))
+export const add_to_inbox = (question: string) => Agents.use((a) => a.addToInbox(question))
 // schedule: run `prompt` later as a new turn of this session, through the background agent: once `at` a time (an ISO
 // date, or milliseconds since 1970), or on a five-field `cron` in the IANA zone `tz` (default UTC). Its answer goes to
 // `deliver` (default the user's home: Telegram or the agent log); one starting [SILENT] isn't sent. Gives a timer id

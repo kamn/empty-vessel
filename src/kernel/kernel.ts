@@ -3,6 +3,7 @@ import { resolve } from "node:path"
 import { Cause, Effect, Fiber } from "effect"
 import { checkWithServer, warmChecker } from "./checker"
 import { cellProblems, kernelImports } from "./rules"
+import { FILE_FEEDBACK } from "./instructions-marker"
 import { effectExports } from "./effect-exports"
 
 // The kernel: code runs in cells, and what cells define stays available to later ones. A library: it knows
@@ -50,7 +51,7 @@ export type KernelOptions = {
 // `rules`: written under the rules above; cells from before them (an old session's) may do work when loaded, so later
 // cells don't import them.
 export type Cell = { readonly n: number; readonly status: "ok" | "error" | "type-error" | "refused" | "timeout"; readonly defines: ReadonlyArray<string>; readonly rules?: true; readonly summary: string; readonly title?: string }
-export type CellResult = Cell & { readonly logs: string; readonly value?: unknown; readonly error?: string }
+export type CellResult = Cell & { readonly logs: string; readonly value?: unknown; readonly error?: string; readonly fileFeedback?: string }
 
 // The kernel's own files, which cells import and Workers run: next to this source, or, in the compiled empty-vessel (a
 // single executable), in its kit, unpacked on disk (scripts/entry.ts sets where, before this module loads).
@@ -73,6 +74,7 @@ export const summarize = (n: number, value: unknown, max = 4000) => {
 export const describeCell = (r: CellResult) =>
   [
     `cell ${r.n}: ${r.status}`,
+    r.fileFeedback ? FILE_FEEDBACK + r.fileFeedback : "",
     r.summary,
     r.logs ? `logs:\n${r.logs.length > 4000 ? `${r.logs.slice(0, 2000)}\n[…]\n${r.logs.slice(-2000)}` : r.logs}` : "",
   ].filter(Boolean).join("\n")
@@ -296,7 +298,8 @@ export const makeKernel = (given: KernelOptions) => {
       }
 
       const r = yield* runInWorker(options, file, withSources, worker, beforeCall)
-      if (r.error !== undefined) return save({ n, status: r.timedOut ? "timeout" : "error", defines: [], summary: r.error, logs: r.logs, error: r.error })
+      // An error can carry a command's whole output (throw new Error(yield* bash(…))): its start and end are shown.
+      if (r.error !== undefined) return save({ n, status: r.timedOut ? "timeout" : "error", defines: [], summary: r.error.length > 50_000 ? `${r.error.slice(0, 15_000)}\n[…]\n${r.error.slice(-35_000)}` : r.error, logs: r.logs, error: r.error })
 
       const value = r.value === undefined ? undefined : JSON.parse(r.value)
       if (r.ran) writeFileSync(`${options.dir}/results/${n}.json`, r.value ?? "null")

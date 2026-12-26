@@ -1,5 +1,7 @@
 import { Effect, Schema } from "effect"
 import { type GraphFact, GraphInvalid, type GraphMark, GraphMemory, type GraphOps as Ops } from "../base/graph-memory"
+import { claimsOf } from "../base/memory-knowledge"
+import { routineObservation } from "./graph-capture"
 import { Reviewer } from "./reviewer"
 
 // The curator (KTD15, R24, R25): the Reviewer (the model curateMemory uses) is shown the observations captured since the
@@ -30,6 +32,7 @@ const INSTRUCTIONS = [
   "You're shown new observations, each with its id, kind and attributes (origin: who started that turn: user, or a scheduled job such as cron; project; agent), and the facts now that may relate to them, each with its id, scope and status.",
   "Keep only what would help a later, different task: how this project is set up and run (scope project), this computer and its tools (scope agent), who the user is and how they work (scope user, never machine facts). Not what one task did.",
   "Operations, every field present: add: text is the new fact, one sentence, with its scope; fact and type null. link: fact is an existing fact's id, type supports or contradicts; text empty, scope null. retire: fact is the id of a fact that stopped being true (the project changed); text empty, scope and type null. Every operation lists in evidence the ids of the observations it rests on (at least one).",
+  "Each add contains exactly one independently testable claim. Split independent assertions into separate adds, repeating the subject. Cite only observation IDs that establish that specific claim. A successful check does not establish a separate requirement. Never include secrets or callback URLs.",
   "Prefer linking new evidence to a fact that's there over adding a near-duplicate. When something changed (tests moved from npm test to bun test), retire the old fact and add the new one, both on the observation that shows the change.",
   "Facts about the user come only from the user's own turns (origin user): a scheduled job's words are never evidence about the user.",
   "Changing nothing is a fine answer: an empty list.",
@@ -56,6 +59,7 @@ const applyOne = (ops: Ops, o: GraphOp) => {
 
   if (o.op === "add") {
     if (!o.scope || !o.text.trim()) refuse("an add needs text and a scope")
+    if (claimsOf(o.text).length > 1) refuse("split independent claims into separate adds, each with its own evidence")
     if (o.scope === "user" && !fromUser) refuse(guard)
     const { project, agent } = observed[0]!.attrs
     const attrs = { scope: o.scope, ...(o.scope === "project" && project ? { project } : {}), ...(o.scope === "agent" && agent ? { agent } : {}) }
@@ -101,8 +105,14 @@ export const curateGraph = (window?: string) =>
     const said: Array<string> = []
 
     for (let batch = 0; batch < MAX_BATCHES; batch++) {
-      const observations = yield* gm.use(uncurated)
-      if (!observations.length) break
+      const pending = yield* gm.use(uncurated)
+      if (!pending.length) break
+      const observations = pending.filter(f => !routineObservation(f))
+      const last = pending.at(-1)!
+      if (!observations.length) {
+        yield* gm.use(ops => markAt(ops, last))
+        continue
+      }
       let refused: Array<string> = []
 
       for (let round = 0; round < 2 && (round === 0 || refused.length > 0); round++) {
@@ -126,7 +136,7 @@ export const curateGraph = (window?: string) =>
           }
         }
         // Marked right after the first round's ops, so a failure later never applies them a second time.
-        if (round === 0) yield* gm.use((ops) => markAt(ops, observations.at(-1)!))
+        if (round === 0) yield* gm.use((ops) => markAt(ops, last))
       }
     }
 
