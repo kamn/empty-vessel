@@ -83,7 +83,7 @@ test("AE1: the curator ends a fact that stopped being true; it stays queryable f
   ])
   const ids = await graphIn(home, root)(Effect.andThen(captureSessions, use((ops) => {
     const old = ops.add({ kind: "note", text: "tests run with npm test", attrs: { scope: "project" }, valid_from: march })
-    return { old: old.id, status: old.status, check: obsId(ops, "bun test") }
+    return { old: old.id, status: old.status, check: obsId(ops, "check passed: bun test") }
   })))
 
   await graphIn(home, root, fakeReviewer([() => ({ ops: [
@@ -143,4 +143,43 @@ test("the batch is curated once its first round is applied: a failed re-ask does
   await graphIn(home, root, fakeReviewer([], again))(curateGraph())
   expect(again).toEqual([])
   expect(await graphIn(home, root)(use((ops) => ops.query({ kind: "note" }).map((f) => f.text)))).toEqual(["Tests run with bun test."])
+})
+
+test("compound additions retry as independent claims with separate evidence", async () => {
+  const { home, root } = dirs()
+  writeSession(home, "atomic", [{role:"project", text:root, ts:1000},
+    {role:"check", text:"tests passed", verdict:"passed", ts:1001}, {role:"check", text:"lint passed", verdict:"passed", ts:1002}])
+  const [a,b] = await graphIn(home,root)(Effect.andThen(captureSessions,use(ops=>[obsId(ops,"tests passed"),obsId(ops,"lint passed")] as const)))
+  const reviewer = fakeReviewer([
+    () => ({ops:[op({scope:"project",text:"Tests passed; lint passed.",evidence:[a,b]})]}),
+    digest => { expect(digest).toContain("split independent"); return {ops:[
+      op({scope:"project",text:"Tests passed.",evidence:[a]}), op({scope:"project",text:"Lint passed.",evidence:[b]})]} },
+  ],[])
+  await graphIn(home,root,reviewer)(curateGraph())
+  const links = await graphIn(home,root)(use(ops=>ops.query({kind:"note"}).map(f=>ops.why(f.id)!.evidence.map(e=>e.fact.id))))
+  expect(links).toHaveLength(2)
+  expect(links).toContainEqual([a])
+  expect(links).toContainEqual([b])
+})
+
+test("legacy quiet acknowledgements are skipped without removing observations or presenting them for review", async () => {
+  const { home, root } = dirs()
+  const asked: string[] = []
+  const run = graphIn(home,root,fakeReviewer([], asked))
+  const add = (n: number, text: string) => use(ops => {
+    for (let i = 0; i < n; i++) ops.add({ kind: "turn", text, attrs: { origin: "cron" },
+      source: "session:old#" + i, source_trust: "asserted" })
+  })
+  await run(add(61, "/tool notesSync → [SILENT] Notes in sync"))
+  await run(curateGraph())
+  expect(asked).toHaveLength(0)
+  expect(await run(use(ops => ops.observations({sourcePrefix:"session:",after:{at:-1,id:""},limit:100}).length))).toBe(61)
+  await new Promise(resolve => setTimeout(resolve, 5))
+  await run(add(1, "sync → Recovered after conflict"))
+  await run(add(1, "status → [SILENT] nothing to report"))
+  await run(curateGraph())
+  await run(curateGraph())
+  expect(asked).toHaveLength(1)
+  expect(asked[0]).toContain("Recovered after conflict")
+  expect(asked[0]).not.toContain("[SILENT]")
 })

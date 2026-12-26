@@ -1,5 +1,5 @@
 import { Context, Effect, Option } from "effect"
-import { AskUser } from "../ui/ask"
+import { approvalDetails, AskUser, type ApprovalDetails } from "../ui/ask"
 
 // A command, or a call to a tool source's tool (an MCP server's): providers that only judge commands allow the other kinds.
 export type Action =
@@ -103,8 +103,11 @@ export const authorizeAction = (action: Action, alwaysAsk?: string): Effect.Effe
     if (Option.isNone(user)) return deny(`Approval unavailable (no UI): ${verdict.reason}`)
 
     const question = `ActionGuard approval\n${describeAction(proposal)}\nReason: ${verdict.reason}`
+    const approval: ApprovalDetails = proposal.kind === "shell"
+      ? { kind: "shell", target: proposal.cwd, detail: proposal.command, timeoutMs: proposal.timeoutMs, reason: verdict.reason }
+      : { kind: "mcp", target: proposal.source + "." + proposal.tool, detail: JSON.stringify(proposal.args, null, 2), reason: verdict.reason }
     const answers = yield* Effect.suspend(() => user.value.ask([{
-      question,
+      question, [approvalDetails]: approval,
       options: ["Allow once", "Deny"],
     }])).pipe(Effect.timeout(300_000))
 

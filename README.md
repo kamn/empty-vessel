@@ -91,8 +91,9 @@ Restoring the view does not rerun commands or resume an interrupted operation.
 
 A session the always-on agent (`empty-vessel-agent`) owns is joined with `empty-vessel --attach --agent-store <store>`
 (add `--agent-session <id>`; the store defaults to `EMPTY_VESSEL_AGENT_STORE`, else `./.sessions`): it shows the
-conversation so far and the running turn's progress, and what you type steers it; `/stop`, `/answer`, `/retry`. A line
-client, not the full TUI; see the agent's README. Under the agent, System Two can also set reminders and recurring jobs
+conversation so far and the running turn’s progress. Type to steer, use `/stop` or `/retry`, and answer with
+`/answer <questionId> <text>`. Use `/chat` for Chat, `/attach <id>` to browse or `/use <id>` to continue in Telegram.
+Under the agent, System Two can also set reminders and recurring jobs
 with `schedule()` (only when you ask for one; see the agent's README).
 
 Sub-agents start from a cell with `spawn(task)`. Under the agent, with a laptop paired, `spawn(task, { machine, folder })`
@@ -145,6 +146,22 @@ In the TUI and in channels:
 
 Memory nudges (`"nudges": true`, the default): after 10 of your turns (or 10 tool calls) that showed something to learn,
 such as a correction, a steer or failing checks, a background review may save, update or remove memory entries.
+
+With graph memory enabled, session logs keep the full history. Graph capture skips routine cron replies such as
+`[SILENT]`, `[SILENT] nothing to report` and `No changes detected`, along with routine commands and passing checks
+from those runs. A tool's `[SILENT] … in sync` reply (e.g. `/tool notesSync`) is skipped even on manual runs.
+File effects, failed checks, recovery messages and substantive silent updates remain eligible for capture. The
+curator also skips old routine acknowledgements without deleting their observations or evidence links.
+
+Capture compares each answer, command or check with the last result for the same project, agent, origin and
+prompt. Repeats update the original observation’s `occurrences`, `lastSeenAt` and `lastSource` without adding
+evidence votes. Changes and recoveries get separate observations. File writes remain individual events.
+The comparison uses full logged values, including command arguments and output, before shortening display text.
+It remembers up to 4,096 recent comparisons starting with the first capture after upgrade. Older observations stay intact.
+
+Exact matches and common connection and sync status phrases are handled locally. When a Reviewer is available,
+capture can send one batch of up to 12 similar short answer pairs for an equivalence check. Uncertain results,
+timeouts and unavailable reviewers keep both observations. Standalone `graph capture` runs locally without a model.
 
 System Two can look back at earlier sessions with `pastSessions` in a cell: `pastSessions("words")` searches this
 project's sessions (`allProjects: true` for every project's, `summarize: true` adds a summary), `{ mode: "scroll",

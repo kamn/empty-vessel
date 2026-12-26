@@ -16,13 +16,15 @@ const lines = (text: unknown) => String(text ?? "").split("\n")
 // One message from the agent, as the lines to print.
 export const shown = (m: Said): Array<string> => {
   if (m.type === "attached") {
-    const said = (m.transcript ?? []).flatMap((e: Said) => e.role === "assistant" ? lines(e.text) : [`> ${e.text}${e.role === "steer" ? " (steering)" : ""}`])
+    const said = (m.transcript ?? []).flatMap((e: Said) => e.role === "assistant" ? lines(e.text) : [`${e.origin && e.origin !== "user" ? "[" + e.origin + "]" : ">"} ${e.text}${e.role === "steer" ? " (steering)" : ""}`])
     const live = m.live?.running ? [`(in progress: ${m.live.input})`, ...m.live.events.map((e: Said) => `${"  ".repeat(e.depth)}${e.text}`)] : []
-    return [`attached to session ${m.sessionId} (${m.name})`, ...said, ...live]
+    return [`attached to session ${m.sessionId} (${m.name})`, ...said, ...live, ...(m.questions ?? []).flatMap((q: Said) => shown({ ...q, type: "question" }))]
   }
 
   if (m.type === "event") return m.kind === "activity" ? [] : [`${"  ".repeat(m.depth)}${m.text}`]
-  if (m.type === "question") return [`question: ${m.question}`, ...m.options.map((o: string) => `  ${o}`), "answer with /answer <text>"]
+  if (m.type === "chooseMainChat") return ["Choose the primary Chat with /chat <id>", ...m.sessions.map((s: Said) => `${s.id} ${s.name} (${s.cwd})`)]
+  if (m.type === "question") return [`question: ${m.question}`, ...m.options.map((o: string) => `  ${o}`), m.questionId ? `answer with /answer ${m.questionId} <text>` : "Update the agent to answer this question safely."]
+  if (m.type === "answerAccepted") return ["Answer accepted."]
   if (m.type === "steer") return [`> ${m.text} (steering)`]
   if (m.type === "submitted") return [`run ${m.runId} queued`]
   if (m.type === "stopping") return [`stopping run ${m.runId}`]
@@ -31,6 +33,7 @@ export const shown = (m: Said): Array<string> => {
   if (m.type === "error") return [`error: ${m.message}`]
 
   if (m.type === "run") {
+    if (m.run.activityOnly) return []
     if (m.run.status === "succeeded") return lines(m.run.output)
     return [`run ${m.run.id} ${m.run.status}${m.run.error ? `: ${m.run.error}` : ""}`]
   }
@@ -50,8 +53,10 @@ export const request = (line: string, cwd = process.cwd()): Said | "quit" | unde
   if (command === "/quit") return "quit"
   if (command === "/stop") return { type: "stop", ...run }
   if (command === "/retry") return { type: "retry", ...run }
-  if (command === "/answer") return { type: "answer", text: arg }
+  if (command === "/answer") return { type: "answer", questionId: rest[0], text: rest.slice(1).join(" ") }
   if (command === "/sessions") return { type: "sessions" }
+  if (command === "/chat") return { type: "openMainChat", ...(arg ? { sessionId: arg } : {}) }
+  if (command === "/attach") return { type: "attach", sessionId: arg }
   if (command === "/use") return { type: "use", sessionId: arg }
   if (command === "/new") return { type: "new", name: arg, cwd }
   return { type: "steer", text, requestId: crypto.randomUUID() }

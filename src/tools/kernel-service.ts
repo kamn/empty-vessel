@@ -57,7 +57,7 @@ export const EFFECTS: Readonly<Record<string, "harmless" | "effectful">> = {
   Files: "harmless", Shell: "harmless", SystemOne: "harmless", Agents: "harmless", Library: "harmless", Time: "harmless", Random: "harmless", Sources: "harmless", Media: "harmless", layerFor: "harmless", layer: "harmless",
   read: "harmless", readText: "harmless", skill: "harmless", now: "harmless", random: "harmless", systemOne: "harmless", recheck: "harmless", fill: "harmless", judge: "harmless",
   wait: "harmless", jobs: "harmless", tools: "harmless", pastSessions: "harmless", remember: "harmless", forget: "harmless", // forget drops a cache: doing it twice is the same
-  write: "effectful", edit: "effectful", bash: "effectful", spawn: "effectful", cancel: "effectful", schedule: "effectful", promote: "effectful", handTools: "effectful", memory: "effectful", saveSkill: "effectful", image: "effectful",
+  write: "effectful", edit: "effectful", bash: "effectful", spawn: "effectful", cancel: "effectful", schedule: "effectful", responsibilities: "effectful", add_to_inbox: "effectful", promote: "effectful", handTools: "effectful", memory: "effectful", saveSkill: "effectful", image: "effectful",
   graph: "harmless", "graph.query": "harmless", "graph.why": "harmless", "graph.near": "harmless", "graph.add": "effectful", "graph.link": "effectful", "graph.retire": "effectful", "graph.sources": "harmless", "graph.showSource": "harmless", "graph.importSource": "effectful", "graph.addSource": "effectful", // graph's host functions go by action
   $source: "effectful", $actionGuard: "effectful", $effect: "effectful",
 }
@@ -86,18 +86,35 @@ export const makeGuardedKernel: typeof makeKernel = (options) => {
 
       // write and edit (in the cell's Worker) ask before acting and report after. Only intents this cell made get an outcome.
       const issued = new Map<string, string>()
+      const missed = new Map<string, { text: string; reason: string; later?: boolean }>()
+      const recovered = new Set<string>()
+      const brief = (s: string) => s.replace(/[\p{Cc}\p{Cf}]+/gu, " ").slice(0, 180)
       const effect = (input: unknown) => Effect.suspend(() => {
-        const e = (input ?? {}) as { tool?: unknown; path?: unknown; id?: unknown; outcome?: unknown }
+        const e = (input ?? {}) as { tool?: unknown; path?: unknown; id?: unknown; outcome?: unknown; ok?: unknown; attempt?: unknown; refused?: unknown }
 
         if (typeof e.id === "string" && issued.has(e.id)) {
           const text = issued.get(e.id)!
           issued.delete(e.id)
-          return note(text, { id: e.id, outcome: String(e.outcome).slice(0, 500) }, false).pipe(Effect.as("recorded"))
+          const ok = e.ok === true, outcome = String(e.outcome).slice(0, 500)
+          const key = JSON.stringify([text, typeof e.attempt === "string" ? e.attempt : e.id])
+          if (!ok) missed.set(key, { text, reason: brief(outcome) })
+          else {
+            if (missed.delete(key)) recovered.add(text)
+            for (const failure of missed.values()) if (failure.text === text) failure.later = true
+          }
+          return note(text, { id: e.id, ok, outcome }, false).pipe(Effect.as("recorded"))
         }
 
         if ((e.tool === "write" || e.tool === "edit") && typeof e.path === "string") {
           const text = `${e.tool} ${e.path}`
-          return intent(text).pipe(Effect.tap((id) => Effect.sync(() => { issued.set(id, text) })))
+          if (e.refused === true) {
+            missed.set(text, { text, reason: "files are read-only" })
+            return Effect.succeed("refused")
+          }
+          return intent(text).pipe(
+            Effect.tap((id) => Effect.sync(() => { issued.set(id, text) })),
+            Effect.tapError(() => Effect.sync(() => { missed.set(text, { text, reason: "could not record intent, no change made" }) })),
+          )
         }
 
         return Effect.fail(new Error("Invalid effect record"))
@@ -142,7 +159,19 @@ export const makeGuardedKernel: typeof makeKernel = (options) => {
       }).pipe(Effect.provideContext(services))
 
       // Reserved: a supplied host function must not replace the authorization boundary or the journal.
-      return yield* kernel.run(code, { ...host, $actionGuard: authorize, $effect: effect }, title, journal)
+      const cell = yield* kernel.run(code, { ...host, $actionGuard: authorize, $effect: effect }, title, journal)
+      // Cells may discard these results. Preserve their actual return value and
+      // status, and report any incomplete operations separately in a single line.
+      for (const [id, text] of issued) missed.set(id, { text, reason: "outcome unknown, check the file" })
+      if (!missed.size && !recovered.size) return cell
+      const failures = [...missed.values()].slice(0, 4).map(({ text, reason, later }) =>
+        `${brief(text)} — ${reason}${later ? " (another operation on this file succeeded, verify this change)" : ""}`)
+      const fileFeedback = [
+        ...(missed.size ? [`${missed.size} failed or unconfirmed`, ...failures] : []),
+        ...(missed.size > failures.length ? [`and ${missed.size - failures.length} more`] : []),
+        ...(recovered.size ? [`retry succeeded for ${[...recovered].slice(0, 2).map(brief).join(", ")}`] : []),
+      ].join(" | ")
+      return { ...cell, fileFeedback }
     }),
   }
 }

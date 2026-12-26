@@ -1,4 +1,4 @@
-# empty-vessel core 0.0.30
+# empty-vessel core 0.0.43
 # Written by scripts/core-api.ts; checked by test/core-api.test.ts. Edit src/core.ts, not this.
 
 ## Action (src/tools/action-guard)
@@ -62,6 +62,7 @@ export type CallState = {
     readonly failed: Array<string>;
     readonly lessons: Set<string>;
     readonly started: number;
+    readonly attached: Array<string>;
     limits?: Limits;
 };
 
@@ -358,6 +359,7 @@ export interface GraphOps {
     }) => GraphFact;
     readonly show: (id: string) => GraphFact | null;
     readonly query: (q?: GraphQuery) => ReadonlyArray<GraphSummary>;
+    readonly relations?: (ids: readonly string[]) => ReadonlyArray<Pick<GraphLink, "from" | "to" | "type">>;
     readonly why: (id: string) => GraphWhy | null;
     readonly near: (from: string | ReadonlyArray<number>, options: GraphNear) => ReadonlyArray<GraphSummary>;
     readonly reportUsage: (report: {
@@ -694,6 +696,7 @@ export type Provides = {
 
 ## PullCandidate (src/base/memory)
 export type PullCandidate = {
+    readonly citations?: readonly string[];
     readonly id: string;
     readonly text: string;
     readonly kind?: string;
@@ -988,7 +991,7 @@ config.adoption.graduateAfter: {"type":"integer","exclusiveMinimum":0,"descripti
 config.adoption.dropAfter: {"type":"integer","exclusiveMinimum":0,"description":"Offers after which a tool that rarely helps leaves the pool","default":100}
 config.adoption.dropBelowRate: {"anyOf":[{"type":"number"},{"type":"string","enum":["Infinity","-Infinity","NaN"]}]}
 config.adoption.proposals: {"type":"string","enum":["eager","conservative"],"description":"How readily System Two proposes tools: eager (whenever a general version could be used again) or conservative (only for work that will clearly come up again)","default":"eager"}
-config.name: {"type":"string","description":"What the agent is called, e.g. Rahhala: System Two is told it, and the desktop app shows it; empty: empty-vessel","default":""}
+config.name: {"type":"string","description":"What the agent is called: System Two is told it, and the desktop app shows it; empty: empty-vessel","default":""}
 config.maxDepth: {"type":"integer","minimum":0,"description":"How deep sub-agents may go: 0 none, 1 children, 2 grandchildren","default":2}
 config.systemOne.use: {"type":"string","description":"The plugin that is System One (empty-vessel plugins list shows them; fake: fixed rules)","default":"fake"}
 config.systemTwo.use: {"type":"string","description":"The plugin that is System Two, or plugin:model for another of its models (claude:opus; empty-vessel plugins list shows them; fake: a stand-in reply)","default":"fake"}

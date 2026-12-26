@@ -1,3 +1,4 @@
+import { Replay } from "../base/replay"
 import { nestedContextFiles } from "../base/context"
 import { mkdirSync } from "node:fs"
 import { Effect, Option } from "effect"
@@ -6,6 +7,7 @@ import { withAsking } from "../integrations/herdr"
 import type { AskUserArgs } from "../system-two/systemtwo"
 import { loadChecks } from "../learning/checks"
 import { explore, packFiles } from "../system-one/explore"
+import { truncateMiddle } from "../tools/bash"
 import { Kernel } from "../tools/kernel-service"
 import { emit } from "../base/events"
 import { makeHost, makeKernelHook } from "./kernel"
@@ -16,7 +18,7 @@ import { kernelSources, sourcesLine } from "./sources"
 import { makeHandoff, makeOnCommand } from "./handoff"
 import { makePrune } from "./prune"
 import { newCallState, PRUNE_OVER } from "../system-two/dispatch"
-import { remember, resumeWork } from "./resume"
+import { addChatSteer, remember, resumeWork } from "./resume"
 import { scopeNote, watchScope } from "./scope"
 import { Inbox } from "../base/inbox"
 import { listAgents } from "../base/agents"
@@ -86,7 +88,7 @@ const escalate: Step = (ctx, state) =>
   Effect.gen(function* () {
     state.did.push("escalate")
     // Images in the user's message: sent with the first run's prompt, shown in its text by their labels.
-    const attached = state.escalated === 0 ? imagesIn(ctx.input, process.cwd()) : { images: [], text: ctx.input }
+    const attached = state.escalated === 0 && !(yield* Replay) ? imagesIn(ctx.input, process.cwd()) : { images: [], text: ctx.input }
     for (const i of attached.images) yield* emit("step", ctx.depth, `  ${i.label} attached: ${i.path}`)
     const everything = loadLibrary(libraryDir(process.cwd())).filter(usableWith(ctx.config.kernel.tools))
     const library = systemOneTools(everything).map((e) => e.name)
@@ -141,7 +143,10 @@ const escalate: Step = (ctx, state) =>
     const { take } = yield* Inbox
     const inbox = Effect.gen(function* () {
       const said = take()
-      for (const text of said) yield* ctx.session.record("steer", text).pipe(Effect.ignore)
+      for (const text of said) {
+        if (ctx.conversation.mainChat) addChatSteer(ctx.conversation, text)
+        yield* ctx.session.record("steer", text).pipe(Effect.ignore)
+      }
       return said
     })
 
@@ -236,5 +241,5 @@ export const libraryStep = (name: string, dir: string): Step => (ctx, state) =>
     if (state.offered.systemOne.includes(name)) record(dir, { session: ctx.session.id, turn: state.turn, tool: name, for: "systemOne", event: "used", ok: r.status === "ok" && !empty })
     if (r.status !== "ok") return { reply: `${name} ${r.status}: ${r.summary.slice(0, 1000)}`, outcome: "failed" }
     if (empty) return { reply: `${name} ran but gave no answer (${String(r.value).slice(0, 100) || "empty"})`, outcome: "failed" }
-    return { reply: typeof r.value === "string" ? r.value : JSON.stringify(r.value, null, 1), outcome: "ok", answer: true }
+    return { reply: truncateMiddle(typeof r.value === "string" ? r.value : JSON.stringify(r.value, null, 1)), outcome: "ok", answer: true }
   })

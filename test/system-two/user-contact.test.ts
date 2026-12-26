@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { expect, test } from "bun:test"
 import { Effect } from "effect"
 import type { Model } from "empty-vessel"
@@ -131,4 +134,26 @@ test("commentary accompanying a tool call is emitted before the tool, not lost o
   expect(progress[1]?.kind).toBe("system-two")
   expect(events.some((event) => event.text === "Finished.")).toBe(false)
   expect(result.text).toBe("Finished.")
+})
+
+test("the core loop: a picture in a message sent mid-run reaches the next request, whether a tool or the answer was running", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "empty-vessel-steer-"))
+  const [first, second] = ["a.png", "b.png"].map((n) => join(dir, n)) as [string, string]
+  writeFileSync(first, "one"); writeFileSync(second, "two")
+  let inbox: Array<string> = []
+  const asked: Array<ReadonlyArray<unknown>> = []
+  const model: Model = {
+    name: "fake",
+    complete: (r) => Effect.sync(() => {
+      asked.push([...r.thread])
+      inbox = asked.length === 1 ? [`like this\n\n${first}`] : asked.length === 2 ? [second] : []
+      const calls = asked.length === 1 ? [{ id: "c1", name: "kernel", arguments: JSON.stringify({ code: "x" }) }] : []
+      return { text: calls.length ? "" : "ok", calls, keep: [], thinking: "", searches: [], usage: { input: 1, cached: 0, output: 1, thinking: 0 } }
+    }),
+  }
+  const hooks: Hooks = { kernel: () => Effect.succeed("cell ok"), inbox: Effect.sync(() => { const taken = inbox; inbox = []; return taken }) }
+  await seen(Two.use((s) => s.ask("fix it", hooks)).pipe(Effect.provide(systemTwoFromModel(model, 5))))
+  const pictures = (thread?: ReadonlyArray<unknown>) => (JSON.stringify(thread).match(/"input_image"/g) ?? []).length
+  expect(asked.map(pictures)).toEqual([0, 1, 2])
+  rmSync(dir, { recursive: true })
 })

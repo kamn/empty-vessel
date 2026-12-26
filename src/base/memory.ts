@@ -33,7 +33,7 @@ export class Memory extends Context.Service<Memory, {
 // (System One judges which matter: src/loop/pull.ts), and, at the turn's end, which were shown, which System One picked
 // and how the turn went (KTD18: a memory credits the outcome to the picked facts only). `kind`: "existence" and
 // "observation" facts are never offered. No candidates (the default): no pull, the turn goes as before.
-export type PullCandidate = { readonly id: string; readonly text: string; readonly kind?: string }
+export type PullCandidate = { readonly citations?: readonly string[]; readonly id: string; readonly text: string; readonly kind?: string }
 export type PullUsage = { readonly shown: ReadonlyArray<string>; readonly picked: ReadonlyArray<string>; readonly outcome: "done" | "failed" | "stopped" | "waiting" }
 export const MemoryPull = Context.Reference<{
   readonly candidates?: (goal: string) => Effect.Effect<ReadonlyArray<PullCandidate>>

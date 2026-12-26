@@ -1,4 +1,4 @@
-# empty-vessel core 0.0.30
+# empty-vessel core 0.0.43
 # Written by scripts/core-api.ts; checked by test/core-api.test.ts. Edit src/host.ts, not this.
 
 ## ActionGuardFromConfig (src/plugins/index)
@@ -7,6 +7,21 @@ export declare const ActionGuardFromConfig: Layer.Layer<never, ConfigError | Plu
 
 ## answerOf (src/loop/resume)
 export declare const answerOf: (dir: string, run: string) => string | undefined;
+
+## Ask (src/system-two/ask)
+declare const Ask_base: Context.ServiceClass<Ask, "empty-vessel/Ask", {
+    readonly ask: <S extends Schema.Top>(instructions: string, schema: S, input: string) => Effect.Effect<{
+        value: S["Type"];
+        tokens: Tokens;
+    }, AskError, S["DecodingServices"]>;
+}>;
+export declare class Ask extends Ask_base {
+}
+// names types the core doesn't export: Tokens
+
+## AskFromConfig (src/plugins/index)
+export declare const AskFromConfig: Layer.Layer<Ask, ConfigError, Config>;
+// names types the core doesn't export: ConfigError
 
 ## AskUser (src/ui/ask)
 declare const AskUser_base: Context.ServiceClass<AskUser, "empty-vessel/AskUser", {
@@ -32,7 +47,6 @@ export declare const captureSessions: Effect.Effect<{
     sessions: number;
     observations: number;
 }, MemoryError, GraphMemory | Store>;
-// names types the core doesn't export: GraphMemory
 
 ## Chart (src/base/delivery)
 export declare const Chart: Schema.Struct<{
@@ -46,6 +60,10 @@ export type Chart = typeof Chart.Type;
 
 ## chartTable (src/base/delivery)
 export declare const chartTable: (chart: Chart) => string;
+
+## chatHistory (src/loop/exchanges)
+export declare function chatHistory(entries: readonly LogEntry[]): Exchange[];
+// names types the core doesn't export: LogEntry, Exchange
 
 ## closeSources (src/loop/sources)
 export declare const closeSources: () => void;
@@ -177,7 +195,7 @@ export declare const countTurn: (window: Window, report: TurnReport) => {
 
 ## curateGraph (src/learning/graph-curator)
 export declare const curateGraph: (window?: string) => Effect.Effect<string[], AskError | MemoryError, GraphMemory | Reviewer>;
-// names types the core doesn't export: GraphMemory, Reviewer
+// names types the core doesn't export: Reviewer
 
 ## curateMemory (src/learning/reviewer)
 export declare const curateMemory: (window: string, exchanges: ReadonlyArray<{
@@ -195,6 +213,17 @@ export declare const DETACHED = "detached-";
 
 ## ensureAgentsGuide (src/base/agents)
 export declare const ensureAgentsGuide: (home?: string) => void;
+
+## GraphMemory (src/base/graph-memory)
+declare const GraphMemory_base: Context.ServiceClass<GraphMemory, "empty-vessel/GraphMemory", {
+    readonly use: GraphUse;
+    readonly files: Effect.Effect<ReadonlyArray<NotesFile>>;
+    readonly candidates: (goal: string) => Effect.Effect<ReadonlyArray<PullCandidate>>;
+    readonly exportNotes: Effect.Effect<Readonly<Record<string, string>>>;
+}>;
+export declare class GraphMemory extends GraphMemory_base {
+}
+// names types the core doesn't export: PullCandidate
 
 ## HostBriefing (src/base/context)
 export declare const HostBriefing: Context.Reference<string | undefined>;
@@ -291,6 +320,9 @@ export declare const makeTelegramChannel: (options: TelegramOptions, dependencie
     }) => Effect.Effect<void>) => Effect.Effect<void, Error, Scope>;
 }, Error, Scope>;
 
+## memoryExcerpt (src/base/memory-knowledge)
+export declare function excerpt(text: string): string | undefined;
+
 ## ModelOwner (src/answer)
 export type ModelOwner = {
     current?: Scope.Closeable;
@@ -321,6 +353,107 @@ export declare const pluginSettings: <S extends Schema.Struct<any>>(name: string
 ## processStart (src/base/files)
 export declare const processStart: (pid: number) => string | undefined;
 
+## quietJob (src/loop/exchanges)
+export declare const quietJob: (origin: string | undefined, answer: string) => boolean;
+
+## readMemory (src/plugins/index)
+export declare const readMemory: (root: string, details?: boolean) => Effect.Effect<{
+    scopes: {
+        scope: Scope;
+        entries: string[];
+        facts: {
+            id: string;
+            status: GraphStatus;
+            learnedAt: number;
+            evidence: {
+                source: string;
+                type: "supports" | "contradicts";
+                count: number;
+            }[];
+        }[];
+    }[];
+    network: {
+        nodes: {
+            topic?: string;
+            claims?: string[];
+            detail?: Detail;
+            id: string;
+            kind: "fact" | "observation" | "source";
+            label: string;
+            x: number;
+            y: number;
+        }[];
+        edges: {
+            from: string;
+            to: string;
+            type: string;
+            kind: "source" | "evidence" | "relation" | "shared";
+        }[];
+    };
+    backend: string;
+} | {
+    backend: string;
+    scopes: {
+        scope: Scope;
+        entries: string[];
+        used: number;
+        limit: number;
+    }[];
+}, ConfigError | MemoryError, never>;
+// names types the core doesn't export: ConfigError, Detail
+
+## ResponsibilityRequest (src/base/responsibilities)
+export declare const ResponsibilityRequest: Schema.Union<readonly [Schema.Struct<{
+    readonly action: Schema.Literals<readonly ["list", "brief", "recent", "audit"]>;
+}>, Schema.Struct<{
+    readonly action: Schema.Literal<"watch">;
+    readonly source: Schema.String;
+    readonly goal: Schema.optional<Schema.String>;
+}>, Schema.Struct<{
+    readonly action: Schema.Literal<"opportunities">;
+    readonly responsibility: Schema.optional<Schema.Int>;
+}>, Schema.Struct<{
+    readonly action: Schema.Literal<"budget">;
+    readonly calls: Schema.optional<Schema.Int>;
+}>, Schema.Struct<{
+    readonly action: Schema.Literal<"briefing">;
+    readonly hourUTC: Schema.optional<Schema.Union<readonly [Schema.Int, Schema.Literal<"off">]>>;
+}>, Schema.Struct<{
+    readonly action: Schema.Literals<readonly ["pause", "resume", "cancel", "complete", "check", "keep", "history", "memory"]>;
+    readonly responsibility: Schema.Int;
+}>, Schema.Struct<{
+    readonly action: Schema.Literals<readonly ["feedback", "guidance", "until"]>;
+    readonly responsibility: Schema.Int;
+    readonly text: Schema.String;
+}>, Schema.Struct<{
+    readonly action: Schema.Literal<"mode">;
+    readonly responsibility: Schema.Int;
+    readonly value: Schema.Literals<readonly ["suggest", "prepare"]>;
+}>, Schema.Struct<{
+    readonly action: Schema.Literal<"project">;
+    readonly responsibility: Schema.Int;
+    readonly value: Schema.Literals<readonly ["on", "off"]>;
+}>, Schema.Struct<{
+    readonly action: Schema.Literal<"delegate">;
+    readonly responsibility: Schema.Int;
+    readonly value: Schema.Literals<readonly ["once", "off"]>;
+}>, Schema.Struct<{
+    readonly action: Schema.Literals<readonly ["draft", "prepare"]>;
+    readonly opportunities: Schema.$Array<Schema.Int>;
+}>, Schema.Struct<{
+    readonly action: Schema.Literal<"later">;
+    readonly opportunity: Schema.Int;
+    readonly hours: Schema.optional<Schema.Int>;
+}>, Schema.Struct<{
+    readonly action: Schema.Literal<"work">;
+    readonly opportunity: Schema.Int;
+    readonly page: Schema.optional<Schema.Int>;
+}>, Schema.Struct<{
+    readonly action: Schema.Literals<readonly ["why", "done", "dismiss", "adopt", "mute", "auto", "reset"]>;
+    readonly opportunity: Schema.Int;
+}>]>;
+export type ResponsibilityRequest = typeof ResponsibilityRequest.Type;
+
 ## resumeAgent (src/answer)
 export declare const resumeAgent: <R>(session: SessionHandle, conversation: Conversation, services: Context.Context<R | Config>, owner?: ModelOwner) => Effect.Effect<{
     services: Context.Context<R | Config>;
@@ -328,6 +461,9 @@ export declare const resumeAgent: <R>(session: SessionHandle, conversation: Conv
     use: string | undefined;
 }, never, never>;
 // names types the core doesn't export: SessionHandle, Conversation
+
+## routineResult (src/learning/graph-capture)
+export declare function routineResult(origin: unknown, goal: string, answer: string): boolean;
 
 ## SessionRunner (src/interaction)
 export interface SessionRunner {
@@ -358,7 +494,35 @@ export declare class Store extends Store_base {
 
 ## StoreAndMemoryFromConfig (src/plugins/index)
 export declare const StoreAndMemoryFromConfig: Layer.Layer<Memory | Store, ConfigError, Config>;
-// names types the core doesn't export: ConfigError
+// names types the core doesn't export: ConfigError, Memory
+
+## SystemOne (src/system-one/systemone)
+declare const SystemOne_base: Context.ServiceClass<SystemOne, "empty-vessel/SystemOne", {
+    readonly choose: (state: StepState, options: Readonly<Record<string, string>>) => Effect.Effect<{
+        choice: string;
+        confidence: number;
+        done: number;
+        tokens: Tokens;
+    }>;
+    readonly judge: (state: object, questions: Readonly<Record<string, Question>>) => Effect.Effect<{
+        answers: Readonly<Record<string, number>>;
+        tokens: Tokens;
+    }>;
+    readonly relevant: (goal: string, items: ReadonlyArray<string>) => Effect.Effect<{
+        scores: ReadonlyArray<number>;
+        tokens: Tokens;
+    }>;
+    readonly decide: (state: object, questions: Readonly<Record<string, Choice>>) => Effect.Effect<{
+        answers: Readonly<Record<string, {
+            choice: string;
+            confidence: number;
+        }>>;
+        tokens: Tokens;
+    }>;
+}>;
+export declare class SystemOne extends SystemOne_base {
+}
+// names types the core doesn't export: Tokens
 
 ## SystemOneFromConfig (src/plugins/index)
 export declare const SystemOneFromConfig: Layer.Layer<SystemOne, ConfigError, Config>;
@@ -395,6 +559,8 @@ export declare const Timers: Context.Reference<TimerService>;
 ## TimerService (src/loop/jobs)
 export type TimerService = {
     readonly origin: () => string | undefined;
+    readonly addToInbox?: (text: string) => Effect.Effect<string, Error>;
+    readonly responsibilities?: (args: unknown) => Effect.Effect<string, Error>;
     readonly schedule: (args: unknown) => Effect.Effect<string, Error>;
     readonly detach: (task: string) => Effect.Effect<string, Error>;
     readonly list: Effect.Effect<Readonly<Record<string, {
@@ -439,6 +605,10 @@ export declare const useSources: (sources: typeof active) => void;
 ## useSystemTwo (src/loop/resume)
 export declare const useSystemTwo: (session: SessionHandle, conversation: Conversation, use: string) => Effect.Effect<string | undefined, SessionError, never>;
 // names types the core doesn't export: SessionHandle, Conversation
+
+## visibleJournal (src/loop/exchanges)
+export declare function visibleJournal<T extends LogEntry>(rows: readonly T[], origins?: ReadonlyMap<string, string>): T[];
+// names types the core doesn't export: LogEntry
 
 ## Window (src/loop/signals)
 export type Window = Readonly<{

@@ -52,6 +52,19 @@ test("unfinishedTurn: a message with no answer or stop after it; its finished ca
   expect(answerOf(dir, "r1")).toBeUndefined()
 })
 
+test("answerOf joins completed turns of one run in order, even with a follow-up still open", () => {
+  const turn = (run: string, text: string) => [{ role: "user", run, text: "go" }, { role: "assistant", text }]
+  const dir = file([
+    ...turn("before", "unrelated"), ...turn("r", " first "), ...turn("r", "  "),
+    ...turn("r", "second"), ...turn("r", "second"), { role: "user", run: "r", text: "still working" },
+  ])
+  expect(answerOf(dir, "r")).toBe(" first \n\nsecond\n\nsecond")
+  expect(answerOf(dir, "before")).toBe("unrelated")
+  expect(answerOf(file(turn("r", "")), "r")).toBe("")
+  expect(answerOf(file([...turn("r", " "), ...turn("r", "")]), "r")).toBe("")
+  expect(answerOf(dir, "missing")).toBeUndefined()
+})
+
 test("unfinishedTurn counts restarts since the turn last made progress; a parked entry resets the count and parks it until the next restart", () => {
   const user = { role: "user", text: "go", run: "r1" }, restart = { role: "restart", text: "go" }
   const started = { role: "call", tool: "kernel", args: {}, started: true }, handedBack = { role: "call", tool: "kernel", args: {}, output: "interrupted", interrupted: true }

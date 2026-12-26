@@ -18,6 +18,11 @@ const opsOf = (g: Graph): GraphOps => ({
   show: (id) => show(g, id),
   query: (q) => query(g, q as QueryInput),
   why: (id) => why(g, id),
+  // Evidence uses why() so the graph's validity and retirement rules apply.
+  relations: (ids) => g.db.query(`WITH visible AS (SELECT value FROM json_each(?))
+    SELECT from_id AS "from", to_id AS "to", type FROM links
+    WHERE retired_at IS NULL AND type NOT IN ('supports','contradicts')
+      AND from_id IN visible AND to_id IN visible`).all(JSON.stringify(ids)) as Array<{ from: string; to: string; type: string }>,
   near: (from, options) => near(g, from, options as NearInput),
   reportUsage: (r) => reportUsage(g, { shown: r.shown && [...r.shown], picked: r.picked && [...r.picked], ...(r.outcome ? { outcome: r.outcome } : {}) }),
   exportMarkdown: (options) => exportMarkdown(g, options as ExportInput),

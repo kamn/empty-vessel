@@ -1,5 +1,6 @@
 import { Effect } from "effect"
 import { emit } from "../base/events"
+import { truncateMiddle } from "../tools/bash"
 import { Kernel } from "../tools/kernel-service"
 import { fillTemplate, recordUse, saveCheck, type Scoped, vetCheck } from "../learning/checks"
 import { shownAs } from "../system-two/dispatch"
@@ -57,7 +58,7 @@ export const replyFor = (verdict: string, args: Args, command: string, output: s
 // Run the check and have System One judge it from the end of its output.
 const judge = (ctx: Ctx, command: string) =>
   Effect.gen(function* () {
-    const output = yield* (yield* Kernel).exec(command, 120_000) // where the cells' files are
+    const output = truncateMiddle(yield* (yield* Kernel).exec(command, 120_000)) // where the cells' files are
     const { result: pick, ms } = yield* timed(ctx, "systemOne", ctx.systemOne.choose({ goal: `Did this check pass? ${command}`, steps: [`${command} → ${output.slice(-300)}`] }, CHECK))
     return { output, verdict: verdictOf(pick.choice, output), judged: pick.choice in CHECK, confidence: pick.confidence, ms }
   })
