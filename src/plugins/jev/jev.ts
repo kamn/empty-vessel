@@ -22,20 +22,22 @@ const JevChoices = Schema.Struct({
   usage: Schema.Struct({ input_tokens: Schema.Number, output_tokens: Schema.Number }),
 })
 
-// Only decoded provider results are usage boundaries; persistence never changes returned tokens.
-const recordJevUsage = ({ usage }: { readonly usage: { readonly input_tokens: number; readonly output_tokens: number } }) =>
-  recordUsage({ system: "systemOne", model: "jev-latest", provider: "jev", tokens: { input: usage.input_tokens, output: usage.output_tokens } })
-
 // Real System One: one Jev call per step, two questions answered in parallel (API: docs.typesafe.ai/api.md).
-export const makeJevSystemOne = (apiKey: Redacted.Redacted<string>) =>
+// Another service with the same format (OpenRouter's /decisions) takes its own url, model and provider routing.
+export const makeJevSystemOne = (apiKey: Redacted.Redacted<string>, at: { readonly url?: string; readonly model?: string; readonly provider?: Readonly<Record<string, unknown>> } = {}) =>
   Layer.effect(
     SystemOne,
     Effect.gen(function* () {
+      const { url = "https://api.typesafe.ai/v1/systemone", model = "jev-latest", provider } = at
+      const host = new URL(url).hostname
+      // Only decoded provider results are usage boundaries; persistence never changes returned tokens.
+      const recordJevUsage = ({ usage }: { readonly usage: { readonly input_tokens: number; readonly output_tokens: number } }) =>
+        recordUsage({ system: "systemOne", model, provider: host === "api.typesafe.ai" ? "jev" : host, tokens: { input: usage.input_tokens, output: usage.output_tokens } })
       const client = (yield* HttpClient.HttpClient).pipe(HttpClient.filterStatusOk)
       const post = (body: object) =>
-        HttpClientRequest.post("https://api.typesafe.ai/v1/systemone").pipe(
+        HttpClientRequest.post(url).pipe(
           HttpClientRequest.bearerToken(apiKey), // takes the Redacted key as-is: never revealed here
-          HttpClientRequest.bodyJsonUnsafe({ model: "jev-latest", ...body }),
+          HttpClientRequest.bodyJsonUnsafe({ model, ...(provider ? { provider } : {}), ...body }),
           client.execute,
           // Jev answers in ~0.1–0.5s; a request silent for 10s is stuck. A temporary failure gets one more try, then the
           // caller's fallback applies.
@@ -84,29 +86,23 @@ export const makeJevSystemOne = (apiKey: Redacted.Redacted<string>) =>
             Effect.catch((e) => emit("error", 0, `jev failed, deciding nothing: ${e}`).pipe(Effect.as({ answers: Object.fromEntries(Object.keys(questions).map((k) => [k, { choice: "", confidence: 0 }])), tokens: { input: 0, output: 0 } }))),
           ),
         choose: (state, options) =>
-          HttpClientRequest.post("https://api.typesafe.ai/v1/systemone").pipe(
-            HttpClientRequest.bearerToken(apiKey), // takes the Redacted key as-is: never revealed here
-            HttpClientRequest.bodyJsonUnsafe({
-              model: "jev-latest",
-              state,
-              questions: {
-                next: {
-                  type: "choice",
-                  // The guard against loops: a step that failed or found nothing will do the same again with the same goal.
-                  instructions: "What should the agent do next? If a step already failed or found nothing, " +
-                    "choosing the same option again for the same goal gives the same result: choose a different option.",
-                  criteria: options,
-                },
-                done: {
-                  type: "noul",
-                  instructions: "Is the goal already achieved by the steps taken so far?",
-                  criteria: { true: "The steps' results complete the goal", false: "More work is needed, or nothing has been done yet" },
-                },
+          post({
+            state,
+            questions: {
+              next: {
+                type: "choice",
+                // The guard against loops: a step that failed or found nothing will do the same again with the same goal.
+                instructions: "What should the agent do next? If a step already failed or found nothing, " +
+                  "choosing the same option again for the same goal gives the same result: choose a different option.",
+                criteria: options,
               },
-            }),
-            client.execute,
-            Effect.timeout("10 seconds"),
-            (call) => retryIfTemporary(call, 2, 2000),
+              done: {
+                type: "noul",
+                instructions: "Is the goal already achieved by the steps taken so far?",
+                criteria: { true: "The steps' results complete the goal", false: "More work is needed, or nothing has been done yet" },
+              },
+            },
+          }).pipe(
             Effect.flatMap(HttpClientResponse.schemaBodyJson(JevResponse)),
             Effect.tap(recordJevUsage),
             Effect.map(({ answers, usage }) => ({

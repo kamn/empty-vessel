@@ -13,7 +13,7 @@ export const jev: Plugin = {
   provides: {
     systemOne: pluginSettings("jev", settings).pipe(
       Effect.mapError(() => new ConfigError({ message: 'systemOne.use is "jev" but there\'s no Jev API key (plugins.jev.config.apiKey): run empty-vessel setup' })),
-      Effect.map(({ apiKey }) => makeJevSystemOne(apiKey).pipe(Layer.provide(FetchHttpClient.layer))),
+      Effect.map(({ apiKey, ...at }) => makeJevSystemOne(apiKey, at).pipe(Layer.provide(FetchHttpClient.layer))),
     ),
   },
 }

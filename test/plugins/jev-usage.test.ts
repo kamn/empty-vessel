@@ -155,3 +155,25 @@ test("repeated successful calls have separate usage IDs", async () => {
   const ids = r.rows.map((row) => (row.extra?.extra as { usageId: string }).usageId)
   expect(new Set(ids).size).toBe(2)
 })
+
+test("another service: its url, model and routing on every call, and usage under its name", async () => {
+  const sent: { url: string; auth: string | undefined; body: any }[] = [], rows: any[] = []
+  const http = Layer.succeed(HttpClient.HttpClient, HttpClient.make((request) => Effect.sync(() => {
+    sent.push({ url: request.url, auth: request.headers.authorization, body: JSON.parse(new TextDecoder().decode((request.body as { body: Uint8Array }).body)) })
+    return HttpClientResponse.fromWeb(request, Response.json(success(cases[sent.length - 1]!.answers).body))
+  })))
+  const provider = { only: ["liquid"], zdr: true, allow_fallbacks: false }
+  const session: SessionHandle = { id: "s", key: "sessions/s", dir: "/unused", record: (_role, _text, extra) => Effect.sync(() => { rows.push(extra) }) }
+  await Effect.runPromise(Effect.gen(function* () {
+    const one = yield* SystemOne
+    for (const c of cases) expect(yield* c.call(one) as Effect.Effect<unknown>).toEqual(c.result)
+  }).pipe(
+    Effect.provide(makeJevSystemOne(Redacted.make("or-key"), { url: "https://openrouter.ai/api/v1/decisions", model: "liquid/d1.3", provider }).pipe(Layer.provide(http))),
+    Effect.provideService(CurrentSession, session),
+    Effect.provideService(Events, { emit: () => Effect.void }),
+  ))
+  expect(sent).toHaveLength(cases.length)
+  for (const s of sent) expect(s).toMatchObject({ url: "https://openrouter.ai/api/v1/decisions", auth: "Bearer or-key", body: { model: "liquid/d1.3", provider } })
+  for (const r of rows) expect(r.extra).toMatchObject({ model: "liquid/d1.3", provider: "openrouter.ai" })
+  expect(rows).toHaveLength(cases.length)
+})
