@@ -222,6 +222,23 @@ export default () => ({ greeting: greet(), recoveredOnly, saved: result(${recove
     expect(r.error).toContain("service down")
   })
 
+  test(`${name}: a source that can't be reached fails only the cell that calls it, with its reason, not every cell after one that defined a call`, async () => {
+    let down = false
+    const mail = { ...source("mail", { today: () => "3 letters" }), list: Effect.suspend(() => (down ? Effect.fail(new Error("login expired")) : Effect.succeed([{ name: "today", description: "" }]))) }
+    const call = mail.call
+    const k = open({ dir: mkdtempSync(`${tmpdir()}/empty-vessel-kernel-`), tsc: `${import.meta.dir}/../../node_modules/.bin/tsc`, sources: [{ ...mail, call: (t, args) => (down ? Effect.fail(new Error("login expired")) : call(t, args)) }] })
+    expect((await run(k, `import { mail } from "kernel"\nexport const letters = mail.today()`)).status).toBe("ok")
+    down = true
+    expect(await run(k, `import { result } from "kernel"\nexport default 1 + 1`)).toMatchObject({ status: "ok", value: 2 })
+    for (const code of [`import { letters } from "kernel"\nexport default letters`, `import { mail } from "kernel"\nexport default mail.today()`]) {
+      const r = await run(k, code)
+      expect(r.status).toBe("error")
+      expect(r.error).toContain("login expired")
+    }
+    down = false
+    expect(await run(k, `import { letters } from "kernel"\nexport default letters`)).toMatchObject({ status: "ok", value: "3 letters" })
+  }, 60_000)
+
   test(`${name}: the generated source tools type-check (as empty-vessel runs every cell): results are any, arguments an object`, async () => {
     const k = open({ dir: mkdtempSync(`${tmpdir()}/empty-vessel-kernel-`), tsc: `${import.meta.dir}/../../node_modules/.bin/tsc`, sources: [source("docs", { "list-pages": () => ["home", "faq"] })] })
     const r = await run(k, `import { Effect, docs } from "kernel"\nexport default Effect.gen(function* () { const pages = yield* docs.list_pages(); return pages.length })`)

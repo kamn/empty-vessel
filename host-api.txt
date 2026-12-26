@@ -1,4 +1,4 @@
-# empty-vessel core 0.0.43
+# empty-vessel core 0.0.44
 # Written by scripts/core-api.ts; checked by test/core-api.test.ts. Edit src/host.ts, not this.
 
 ## ActionGuardFromConfig (src/plugins/index)
@@ -425,6 +425,24 @@ export declare const ResponsibilityRequest: Schema.Union<readonly [Schema.Struct
     readonly action: Schema.Literals<readonly ["feedback", "guidance", "until"]>;
     readonly responsibility: Schema.Int;
     readonly text: Schema.String;
+}>, Schema.Struct<{
+    readonly action: Schema.Literal<"context">;
+    readonly responsibility: Schema.Int;
+    readonly text: Schema.optional<Schema.String>;
+    readonly why: Schema.optional<Schema.String>;
+}>, Schema.Struct<{
+    readonly action: Schema.Literal<"goal">;
+    readonly responsibility: Schema.Int;
+    readonly text: Schema.String;
+    readonly why: Schema.optional<Schema.String>;
+}>, Schema.Struct<{
+    readonly action: Schema.Literal<"versions">;
+    readonly responsibility: Schema.Int;
+    readonly version: Schema.optional<Schema.Int>;
+}>, Schema.Struct<{
+    readonly action: Schema.Literal<"restore">;
+    readonly responsibility: Schema.Int;
+    readonly version: Schema.Int;
 }>, Schema.Struct<{
     readonly action: Schema.Literal<"mode">;
     readonly responsibility: Schema.Int;

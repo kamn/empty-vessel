@@ -113,10 +113,14 @@ export const toolName = (name: string) => {
 // sources.ts: one export per tool source, an object of its tools; each tool uses the Sources service (the worker
 // provides it as calls to the host's $source, which routes it to the source with the tool's own name). ponytail: arguments are an object and results `any`; types from the tools'
 // schemas come later (tool-sources.md).
+// A tool that isn't listed (its source can't be reached now, or dropped it) is still a function, whose Effect fails with
+// the source's own reason. An earlier cell may define an Effect that names it, and every later cell loads that cell:
+// undefined there broke all of them.
 export const sourcesModule = (lists: ReadonlyArray<{ source: string; tools: ReadonlyArray<SourceTool> }>) =>
   [
     `import type { Effect } from ${JSON.stringify(EFFECT)}`,
     `import { Sources } from ${JSON.stringify(RUNTIME)}`,
+    `const withMissing = <T extends object>(source: string, tools: T): T => new Proxy(tools, { get: (t, k) => typeof k !== "string" || k in t || k === "then" || k === "toJSON" ? Reflect.get(t, k) : (args: Record<string, unknown> = {}) => Sources.use((s) => s.call(source, k, args)) })`,
     ...lists.map(({ source, tools }) => {
       const seen = new Set<string>()
       const entries = tools.map((t) => {
@@ -126,7 +130,8 @@ export const sourcesModule = (lists: ReadonlyArray<{ source: string; tools: Read
         const doc = t.description.replace(/\*\//g, "*\\/").split("\n")[0]!.slice(0, 200)
         return `  /** ${doc} */\n  ${key}: (args: Record<string, unknown> = {}): Effect.Effect<any, Error, Sources> => Sources.use((s) => s.call(${JSON.stringify(source)}, ${JSON.stringify(t.name)}, args)),`
       })
-      return `export const ${source} = {\n${entries.join("\n")}\n}`
+      const type = tools.length ? "" : "<Record<string, (args?: Record<string, unknown>) => Effect.Effect<any, Error, Sources>>>"
+      return `export const ${source} = withMissing${type}(${JSON.stringify(source)}, {\n${entries.join("\n")}\n})`
     }),
   ].join("\n")
 

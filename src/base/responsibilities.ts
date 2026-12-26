@@ -12,6 +12,11 @@ export const ResponsibilityRequest = Schema.Union([
   Schema.Struct({ action: Schema.Literal("briefing"), hourUTC: Schema.optional(Schema.Union([Schema.Int, Schema.Literal("off")])) }),
   Schema.Struct({ action: Schema.Literals(["pause", "resume", "cancel", "complete", "check", "keep", "history", "memory"]), responsibility: id }),
   Schema.Struct({ action: Schema.Literals(["feedback", "guidance", "until"]), responsibility: id, text }),
+  // The context file is Markdown. Without text, read it.
+  Schema.Struct({ action: Schema.Literal("context"), responsibility: id, text: Schema.optional(Schema.String.check(Schema.isMaxLength(8000))), why: Schema.optional(text) }),
+  Schema.Struct({ action: Schema.Literal("goal"), responsibility: id, text, why: Schema.optional(text) }),
+  Schema.Struct({ action: Schema.Literal("versions"), responsibility: id, version: Schema.optional(id) }),
+  Schema.Struct({ action: Schema.Literal("restore"), responsibility: id, version: id }),
   Schema.Struct({ action: Schema.Literal("mode"), responsibility: id, value: Schema.Literals(["suggest", "prepare"]) }),
   Schema.Struct({ action: Schema.Literal("project"), responsibility: id, value: Schema.Literals(["on", "off"]) }),
   Schema.Struct({ action: Schema.Literal("delegate"), responsibility: id, value: Schema.Literals(["once", "off"]) }),
