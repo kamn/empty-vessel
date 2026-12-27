@@ -80,6 +80,7 @@ export type TurnState = {
   told: number // how many steps System Two has already been told about
   answerText: string | undefined // the latest *answer* (System Two's reply, an ask): other steps can't replace it
   systemTwoAnswered: boolean // the last step was System Two answering: it thinks it's done
+  sentBack?: string | undefined // its last answer System One was sure wasn't done
   offered: { systemOne: ReadonlyArray<string>; systemTwo: ReadonlyArray<string> } // pool tools on trial this turn (src/loop/pool.ts)
   cellsBefore: number // System Two's kernel cells before this turn: the ones after are this turn's (src/loop/adopt.ts)
   turn: number // this turn's number in the session (1 = the first): the record's events for a turn share it

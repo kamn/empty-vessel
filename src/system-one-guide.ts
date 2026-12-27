@@ -87,8 +87,8 @@ export const systemOneGuide = (project: string, home?: string): Effect.Effect<Re
       label: "Decide when it’s done", about: `It’s asked: “${DONE}”`, rules: ["A turn never ends before there’s an answer."],
       branches: [
         { label: "After a step with an answer", branches: [{ label: "Finish", level: from(DONE_AT), does: acts }, { label: "Take another step", level: under(DONE_AT), does: nothing }] },
-        { label: "After System Two answers", branches: [{ label: "Finish", level: from(VETO_BELOW), does: acts }, { label: "System Two continues", level: under(VETO_BELOW), does: systemTwo }] },
-        { label: "The answer asks you something", level: "always finishes", does: acts },
+        { label: "After System Two answers", rules: ["If System Two was sent back and says the same again, the turn finishes."], branches: [{ label: "Finish", level: from(VETO_BELOW), does: acts }, { label: "System Two continues", level: under(VETO_BELOW), does: systemTwo }] },
+        { label: "The answer asks you something", level: "always finishes", does: acts, about: "A question, or a request such as “reply done” or “paste it here”." },
       ],
     },
   ]

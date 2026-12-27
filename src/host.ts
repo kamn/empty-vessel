@@ -40,6 +40,7 @@ export { captureSessions, routineResult } from "./learning/graph-capture"
 export { curateGraph } from "./learning/graph-curator"
 
 // What a host shows or sends: charts, a project's learned tools, voice and images.
+export { waitsForUser } from "./loop/turn"
 export { type SystemOneNode, systemOneGuide, TURNED_OFF } from "./system-one-guide"
 export { Chart, chartTable, deliveryError } from "./base/delivery"
 export { libraryDir, loadLibrary, loadPool } from "./loop/library"

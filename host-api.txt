@@ -1,4 +1,4 @@
-# empty-vessel core 0.0.46
+# empty-vessel core 0.0.47
 # Written by scripts/core-api.ts; checked by test/core-api.test.ts. Edit src/host.ts, not this.
 
 ## ActionGuardFromConfig (src/plugins/index)
@@ -644,6 +644,9 @@ export declare const useSystemTwo: (session: SessionHandle, conversation: Conver
 ## visibleJournal (src/loop/exchanges)
 export declare function visibleJournal<T extends LogEntry>(rows: readonly T[], origins?: ReadonlyMap<string, string>): T[];
 // names types the core doesn't export: LogEntry
+
+## waitsForUser (src/loop/turn)
+export declare const waitsForUser: (answer: string) => boolean;
 
 ## Window (src/loop/signals)
 export type Window = Readonly<{

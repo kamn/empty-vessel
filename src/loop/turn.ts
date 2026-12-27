@@ -50,10 +50,29 @@ export const confirmPick = (ctx: Ctx, description: string) =>
 // When a turn is done. Never before this turn has a reply: an answer from a step, or System Two having run (the answer
 // may be in the history, but this turn owes one). Gathering or a tool that failed doesn't count: a turn that only did
 // those replied "loaded …" to a question. After System Two answered: done, unless System One is sure it isn't, and a
-// question for the user is never sent back (the side that knows the plan decides; it's the user's turn).
-export const isFinished = (stepsSoFar: number, done: number, systemTwoAnswered: boolean, asked: boolean) => {
-  const vetoed = systemTwoAnswered && done < VETO_BELOW && !asked
+// question for the user is never sent back (the side that knows the plan decides; it's the user's turn). Nor is an answer
+// that says again what the one sent back said (`repeated`): another round would too.
+export const isFinished = (stepsSoFar: number, done: number, systemTwoAnswered: boolean, asked: boolean, repeated = false) => {
+  const vetoed = systemTwoAnswered && done < VETO_BELOW && !asked && !repeated
   return { vetoed, finished: stepsSoFar > 0 && (done >= DONE_AT || (systemTwoAnswered && !vetoed)) }
+}
+
+// Whether an answer leaves it to the user: it ends in a question (also a bold or quoted one), or its last lines ask for a
+// reply (reply "done", paste it here, send me the file). A command to run isn't enough: a job that stopped early says those too.
+// ponytail: English wording only; ask System One if other phrasings keep being sent back.
+const ASKS_REPLY = /(?:^|[.,;:!?—–*)]\s*|\b(?:or|and|then|please|just)\s+)[*_]*(?:(?:reply|respond|say)\b[^.\n]{0,40}["“*`]|(?:paste|send)\b[^.\n]{0,60}\bhere\b|(?:send|give|tell) me\b)/im
+export const waitsForUser = (answer: string) => {
+  const text = answer.trim().slice(-1000) // the end is enough, and keeps the patterns quick on any text
+  return /\?[\s*_`"'”’)\]]*$/.test(text) || ASKS_REPLY.test(text.split(/\n\s*\n/).slice(-2).join("\n"))
+}
+
+// Whether two answers say the same: most of the shorter one's words are in the other. On 44 answers sent back in real use,
+// retries that did more work shared up to 0.58 with a later retry still worth having; rewordings of a blocked one 0.67 to 1.
+const SAME_AT = 0.6
+export const saysTheSame = (a: string, b: string) => {
+  const words = (s: string) => new Set(s.toLowerCase().match(/[\p{L}\p{N}_./-]{3,}/gu) ?? [])
+  const [few, many] = [words(a), words(b)].sort((x, y) => x.size - y.size) as [Set<string>, Set<string>]
+  return a.trim() === b.trim() || (few.size > 0 && [...few].filter((w) => many.has(w)).length / few.size >= SAME_AT)
 }
 
 // The reply: an answer if any step gave one, otherwise what the last step did; noted if the step limit cut it short.
@@ -81,7 +100,9 @@ const decide = (ctx: Ctx, state: TurnState, options: Readonly<Record<string, str
     yield* Effect.logDebug(`system one (${Math.round(ms)} ms)`, { depth: ctx.depth, state: view, choice, confidence, done, tokens })
     yield* ctx.session.record("decision", choice, { confidence, done, ...(choice !== picked ? { systemOnePicked: picked } : {}), ...(confirmed ? { confirmed } : {}) })
 
-    const { vetoed, finished } = isFinished(state.answerText !== undefined || state.escalated > 0 ? state.steps.length : 0, done, state.systemTwoAnswered, state.answerText?.trim().endsWith("?") ?? false)
+    const { vetoed, finished } = isFinished(state.answerText !== undefined || state.escalated > 0 ? state.steps.length : 0, done, state.systemTwoAnswered,
+      waitsForUser(state.answerText ?? ""), state.sentBack !== undefined && saysTheSame(state.sentBack, state.answerText ?? ""))
+    if (vetoed) state.sentBack = state.answerText
     if (vetoed && !last) yield* emit("step", ctx.depth, `System One: not done yet (${done.toFixed(2)}), System Two continues`)
     state.systemTwoAnswered = false
 

@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test"
 import { Effect } from "effect"
 import { chunk, stitch } from "../../src/loop/prune"
-import { finalReply, isFinished } from "../../src/loop/turn"
+import { finalReply, isFinished, saysTheSame, waitsForUser } from "../../src/loop/turn"
 import { handOver, onceNotes } from "../../src/loop/steps"
 import { newConversation } from "../../src/loop/turnkit"
 
@@ -12,6 +12,22 @@ test("isFinished: never before a step; System Two's answer ends the turn unless 
   expect(isFinished(1, 0.3, true, false)).toEqual({ vetoed: false, finished: true }) // System Two answered, System One not sure it isn't done
   expect(isFinished(1, 0.1, true, false)).toEqual({ vetoed: true, finished: false }) // System One sure it isn't done: veto
   expect(isFinished(1, 0.1, true, true)).toEqual({ vetoed: false, finished: true }) // a question for the user: never sent back
+  expect(isFinished(2, 0.1, true, false, true)).toEqual({ vetoed: false, finished: true }) // sent back once, and it says the same again
+})
+
+test("waitsForUser: a question however it's wrapped, or a request to reply; not a command to run or a report", () => {
+  for (const s of ["Which one?", "Done so far.\n\n**Shall I implement option 1?**", "Is it “a” or “b?”", 'Run `login`, then reply "done".', "Authorize it.\n\nReply **“send it.”**", "Copy the URL and paste it here** so I can finish.",
+    "If no, reply `none`.", "Once transferred, send me **the file's path**.\n\nSetup is paused."]) expect([s, waitsForUser(s)]).toEqual([s, true])
+  for (const s of ["", "All 12 jobs moved.", "Why did it fail? The disk was full.", "Next: re-run the job, or run `git pull`.", "The docs say “use a key”. Nothing was sent.", "**Remaining: final verification, commit, and push.**",
+    'Reply "done" was in the old prompt.\n\nI removed it.\n\nTests pass.']) expect([s, waitsForUser(s)]).toEqual([s, false])
+})
+
+test("saysTheSame: a reworded answer, not one that got further", () => {
+  const blocked = "Still blocked: every cell fails with volutes.get_day is not a function. Restart the session, then I can list the open items."
+  expect(saysTheSame(blocked, "Nothing changed: every cell still fails with volutes.get_day is not a function. Restart the session so I can list the open items.")).toBe(true)
+  expect(saysTheSame(blocked, "I found a way that works: the login runs from my shell. Open this address to approve access.")).toBe(false)
+  expect(saysTheSame("👍", "👍")).toBe(true)
+  expect(saysTheSame("👍", "The message was sent.")).toBe(false)
 })
 
 test("finalReply: an answer beats the last step's result; the step limit is noted", () => {
