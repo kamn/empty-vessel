@@ -85,7 +85,7 @@ export const onceNotes = (conversation: Conversation) => {
 // System Two works on the goal. The thread already holds the earlier conversation (with every command and output),
 // so it's only told what's new: the goal and gathered files once per turn, then the steps since it last answered.
 const escalate: Step = (ctx, state) =>
-  Effect.gen(function* () {
+  Effect.scoped(Effect.gen(function* () {
     state.did.push("escalate")
     // Images in the user's message: sent with the first run's prompt, shown in its text by their labels.
     const attached = state.escalated === 0 && !(yield* Replay) ? imagesIn(ctx.input, process.cwd()) : { images: [], text: ctx.input }
@@ -154,10 +154,15 @@ const escalate: Step = (ctx, state) =>
     const memory = yield* Memory
     const remembered = ctx.config.kernel.tools.library ? { remembered: () => memory.snapshot } : {}
 
+    const services = yield* Effect.context<Needs>()
+    const kernel = yield* Effect.acquireRelease(
+      Effect.sync(() => makeKernelHook(ctx, services, state.offered.systemTwo, state.turn)),
+      (hook) => Effect.sync(hook.close),
+    )
     const hooks = {
       askUser, progressEveryMs: progressMinutes * 60_000, ...remembered, ...(scopeCheck ? { scope: () => scopeNote(state).pipe(Effect.tap((note) => (note ? ctx.session.record("scope", note).pipe(Effect.ignore) : Effect.void))) } : {}), ...(ctx.depth === 0 ? { inbox } : {}),
       handoff: makeHandoff(ctx, state, checks), onCommand: makeOnCommand(ctx, state), prune: makePrune(ctx),
-      kernel: makeKernelHook(ctx, yield* Effect.context<Needs>(), state.offered.systemTwo, state.turn),
+      kernel,
       skillContext: () => skillContext(ctx.conversation, ctx.config.kernel.tools.files !== "none"),
       grants: ctx.config.kernel.tools, // System Two is told only of the built-ins this kernel grants
       graph: Option.isSome(yield* Effect.serviceOption(GraphMemory)), // and of the graph ones only with the graph memory
@@ -176,7 +181,7 @@ const escalate: Step = (ctx, state) =>
     // wait_for_user must reach the turn loop as its own outcome, or System One (goal not done) sends System Two straight back.
     const outcome = failed ? "failed" : answer.waitingForUser ? "waiting_for_user" : "ok"
     return { reply: answer.text, outcome, answer: !failed, fromSystemTwo: !failed, finishedByCheck: answer.done === true }
-  })
+  }))
 
 // System One explores the project (best-first: System One scores folders and files, code opens the most promising);
 // the files it picked go into System Two's first prompt, except ones already in its thread from an earlier turn.

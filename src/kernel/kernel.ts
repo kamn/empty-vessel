@@ -47,6 +47,8 @@ export type KernelOptions = {
   // tsc per cell. `spareWorker`: the next cell's Worker started ahead; off: started when the cell runs.
   readonly languageServer?: boolean
   readonly spareWorker?: boolean
+  // Trusted, side-effect-free runtime for interactive turns. Never preload a generated scope or library.
+  readonly preload?: string
 }
 // `rules`: written under the rules above; cells from before them (an old session's) may do work when loaded, so later
 // cells don't import them.
@@ -225,40 +227,61 @@ const runInWorker = (options: KernelOptions, file: string, host: HostFunctions, 
     return Effect.sync(() => finish({ defines: [], error: "stopped" }, true)) // interrupted (e.g. Ctrl+C): the worker goes too
   })
 
+// A fresh worker for each cell. Prepare two for an interactive turn so a second cell can
+// follow the first immediately. Short-lived kernels (e.g. a promotion check) keep one spare.
+const spareWorkers = (options: KernelOptions) => {
+  const capacity = options.spareWorker === false ? 0 : options.preload ? 2 : 1
+  const spares = new Map<ReturnType<typeof startWorker>, ReturnType<typeof setTimeout>>()
+  let closed = false
+
+  const discard = (worker: ReturnType<typeof startWorker>) => {
+    clearTimeout(spares.get(worker))
+    if (spares.delete(worker)) worker.terminate()
+  }
+
+  const fill = () => {
+    while (!closed && spares.size < capacity) {
+      const worker = startWorker(options)
+      worker.unref()
+      const idle = setTimeout(() => discard(worker), SPARE_IDLE_MS)
+      idle.unref()
+      spares.set(worker, idle)
+      if (options.preload) worker.postMessage({ type: "preload", file: options.preload, builtins: options.builtins })
+    }
+  }
+
+  const take = () => {
+    const first = spares.entries().next()
+    if (first.done) return startWorker(options)
+    const [worker, idle] = first.value
+    spares.delete(worker)
+    clearTimeout(idle)
+    worker.ref()
+    return worker
+  }
+
+  const close = () => {
+    closed = true
+    for (const worker of spares.keys()) discard(worker)
+  }
+
+  fill()
+  return { take, fill, close }
+}
+
 export const makeKernel = (given: KernelOptions) => {
   const options = { ...given, ...(given.tsc ? { tsc: resolve(given.tsc) } : {}) } // the check runs in dir: a relative path would miss
   const index = `${options.dir}/index.json`
   const cells = (): ReadonlyArray<Cell> => (existsSync(index) ? JSON.parse(readFileSync(index, "utf8")) : [])
 
-  // The next cell's Worker, started ahead (when the kernel opens, and after each cell) so its runtime loads while System
-  // Two thinks: a cell then doesn't wait for it. Still one fresh Worker per cell; only the start moves earlier. It
-  // doesn't keep the process alive (unref), and ends itself after SPARE_IDLE_MS unused, so a kernel that's dropped (a
-  // temporary one: promote's check, System One's tool run) leaves nothing behind for long, and needs no close.
-  let spare: { readonly worker: ReturnType<typeof startWorker>; readonly idle: ReturnType<typeof setTimeout> } | undefined
-  const prestart = () => {
-    if (spare || options.spareWorker === false) return
-    const worker = startWorker(options)
-    worker.unref()
-    const idle = setTimeout(() => { if (spare?.worker === worker) spare = undefined; worker.terminate() }, SPARE_IDLE_MS)
-    idle.unref()
-    spare = { worker, idle }
-  }
-  const take = () => {
-    if (!spare) return startWorker(options)
-    const { worker, idle } = spare
-    spare = undefined
-    clearTimeout(idle)
-    worker.ref() // a running cell keeps the process alive, as before
-    return worker
-  }
-  prestart()
-
   // The folder's type checker, warming up alongside the spare (its tsconfig.json: every cell in the folder).
   if (options.tsc && options.languageServer !== false) {
     mkdirSync(options.dir, { recursive: true })
     writeFileSync(`${options.dir}/tsconfig.json`, JSON.stringify({ compilerOptions: compilerOptions(options) }))
-    warmChecker(options.tsc, options.dir)
+    warmChecker(options.tsc, options.dir, options.preload)
   }
+
+  const workers = spareWorkers(options)
 
   // Run code as the next cell and keep what it defines. `beforeCall`: asked before each of its host calls.
   const run = (code: string, host: HostFunctions = {}, title?: string, beforeCall?: BeforeCall) =>
@@ -294,7 +317,7 @@ export const makeKernel = (given: KernelOptions) => {
       const refused = syntax ? undefined : cellProblems(code).join("\n") || undefined
       if (refused) return save({ n, status: "refused", defines: [], summary: `not run: it breaks the kernel's rules:\n${refused}`, logs: "", error: refused })
       if (syntax) return save({ n, status: "type-error", defines: [], summary: syntax.slice(0, 4000), logs: "", error: syntax })
-      const worker = take()
+      const worker = workers.take()
       const changed = [`${options.dir}/scope-${n}.ts`, ...(sources.length ? [`${options.dir}/sources.ts`] : [])]
       const types = options.tsc ? yield* typeCheck(options, file, changed).pipe(Effect.onInterrupt(() => Effect.sync(() => worker.terminate()))) : undefined
       if (types) {
@@ -311,7 +334,7 @@ export const makeKernel = (given: KernelOptions) => {
 
       const summary = [r.defines.length ? `defined: ${r.defines.join(", ")}` : "", r.ran ? summarize(n, value) : ""].filter(Boolean).join("\n")
       return save({ n, status: "ok", defines: r.defines, rules: true, summary, logs: r.logs, value })
-    }).pipe(Effect.ensuring(Effect.sync(prestart)))
+    }).pipe(Effect.ensuring(Effect.sync(workers.fill)))
 
   // A text cell: `content` as-is (Python, Markdown, a prompt, a rubric…) under a name, for later code cells to use,
   // e.g. write(path, reportPy). It never passes through TypeScript, so backticks, ${…} and backslashes stay as they
@@ -331,5 +354,5 @@ export const makeKernel = (given: KernelOptions) => {
       return save({ n, status: "ok", defines: [name], rules: true, summary, logs: "" })
     })
 
-  return { run, text, cells }
+  return { run, text, cells, close: workers.close }
 }

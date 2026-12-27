@@ -1,6 +1,7 @@
-import { basename, resolve } from "node:path"
+import { basename, join, resolve } from "node:path"
+import { pathToFileURL } from "node:url"
 
-// The type check as a language server (TypeScript 7's `tsc --lsp --stdio`), one per kernel folder: it keeps Effect's and
+// The type check as a language server (TypeScript 7's `tsc --lsp --stdio`), one per compiler: it keeps Effect's and
 // Bun's types loaded, so checking a new cell takes milliseconds instead of a fresh `tsc` reloading ~430 files each time.
 // LSP rather than `tsc --api`: plain JSON-RPC over stdio, and pull diagnostics
 // (textDocument/diagnostic) answer one file on request, with no watcher in between. A checker that can't start or
@@ -81,9 +82,29 @@ const start = (tsc: string, dir: string): Server => {
 // One checker for every kernel in this process (each kernel folder is its own project to it, by its tsconfig.json),
 // so temporary kernels (promote's check, System One's tool runs) share it instead of each starting one, and the type
 // files loaded for one folder serve the next. `seen`: folders it has checked before (their first check is slower).
-type Checker = { readonly server: Server; readonly ready: Promise<boolean>; readonly seen: Set<string>; idle?: ReturnType<typeof setTimeout> }
+type Checker = {
+  readonly server: Server
+  readonly ready: Promise<boolean>
+  readonly seen: Set<string>
+  readonly warming: Set<string>
+  active: number
+  idle?: ReturnType<typeof setTimeout>
+}
 const checkers = new Map<string, Checker>()
 const closing = new Map<string, Promise<void>>()
+
+// Warmups and real diagnostics in different kernel folders can overlap. Only the last
+// request to finish may start the idle countdown for the shared server.
+const idleWhenUnused = (tsc: string, entry: Checker) => {
+  if (entry.active || checkers.get(tsc) !== entry) return
+  clearTimeout(entry.idle)
+  entry.idle = setTimeout(() => {
+    if (checkers.get(tsc) !== entry) return
+    checkers.delete(tsc)
+    entry.server.kill()
+  }, IDLE_MS)
+  entry.idle.unref()
+}
 
 const checkerFor = (tsc: string, dir: string) => {
   const known = checkers.get(tsc)
@@ -91,9 +112,11 @@ const checkerFor = (tsc: string, dir: string) => {
 
   const server = start(tsc, dir)
   const ready = server.request("initialize", { processId: process.pid, rootUri: null, capabilities: { textDocument: { diagnostic: {} } } }, FIRST_MS)
-    .then(() => { server.notify("initialized", {}); return true }, () => { server.kill(); return false })
-  const entry: Checker = { server, ready, seen: new Set() }
+    .then(() => { server.notify("initialized", {}); return true })
+    .catch(() => { server.kill(); return false })
+  const entry: Checker = { server, ready, seen: new Set(), warming: new Set(), active: 0 }
   checkers.set(tsc, entry)
+  idleWhenUnused(tsc, entry)
   return entry
 }
 
@@ -122,40 +145,50 @@ export const closeChecker = async (tsc: string): Promise<void> => {
   }
 }
 
-// Start the checker (when a kernel opens), so the first cell doesn't wait for it.
-export const warmChecker = (tsc: string, dir: string) => { checkerFor(tsc, dir) }
-
-// The cell's type errors as tsc prints them ("cell-3.ts(2,14): error TS2322: …"), "" for none, or undefined when the
-// checker couldn't answer (the caller then runs tsc). `changed`: files written since the last check (the cell's scope,
-// the tool sources), so the server reads them now rather than from a stale copy.
-export const checkWithServer = async (tsc: string, dir: string, file: string, changed: ReadonlyArray<string>) => {
+// Opening the server alone doesn't load the project's types. Check a virtual module while
+// the model thinks. It never runs, writes files, takes a cell number or triggers fallback tsc.
+export const warmChecker = (tsc: string, dir: string, preload?: string) => {
   const entry = checkerFor(tsc, dir)
-  if (!(await entry.ready)) return undefined
-  clearTimeout(entry.idle)
+  if (!preload || entry.seen.has(dir) || entry.warming.has(dir)) return
 
+  entry.warming.add(dir)
+  const text = `import ${JSON.stringify(preload)}\nexport const ready: boolean = true`
+  void diagnostics(entry, tsc, dir, join(dir, "empty-vessel-warmup.ts"), [], text)
+    .finally(() => entry.warming.delete(dir))
+}
+
+// The cell's type errors as tsc prints them, "" for none, or undefined when the
+// checker couldn't answer (the caller then runs tsc). Tell it which generated files changed so it reads the latest scope.
+export const checkWithServer = (tsc: string, dir: string, file: string, changed: ReadonlyArray<string>) =>
+  diagnostics(checkerFor(tsc, dir), tsc, dir, file, changed)
+
+const diagnostics = async (entry: Checker, tsc: string, dir: string, file: string, changed: ReadonlyArray<string>, virtual?: string) => {
+  clearTimeout(entry.idle)
+  entry.active++
   const { server } = entry
-  const uri = `file://${file}`
+  const document = { uri: pathToFileURL(file).href }
+
   try {
-    server.notify("workspace/didChangeWatchedFiles", { changes: changed.map((f) => ({ uri: `file://${f}`, type: 1 })) })
-    server.notify("textDocument/didOpen", { textDocument: { uri, languageId: "typescript", version: 1, text: await Bun.file(file).text() } })
-    const report = await server.request("textDocument/diagnostic", { textDocument: { uri } }, entry.seen.has(dir) ? NEXT_MS : FIRST_MS)
-    server.notify("textDocument/didClose", { textDocument: { uri } })
-    entry.seen.add(dir)
+    if (!(await entry.ready) || server.dead) return undefined
+    if (changed.length) server.notify("workspace/didChangeWatchedFiles", { changes: changed.map((f) => ({ uri: pathToFileURL(f).href, type: 1 })) })
+    const text = virtual ?? await Bun.file(file).text()
+    server.notify("textDocument/didOpen", { textDocument: { ...document, languageId: "typescript", version: 1, text } })
+    const report = await server.request("textDocument/diagnostic", { textDocument: document }, entry.seen.has(dir) ? NEXT_MS : FIRST_MS)
+      .finally(() => server.notify("textDocument/didClose", { textDocument: document }))
 
     // No previousResultId was sent: only a full report can establish that this cell was checked.
     // Missing diagnostics (or an unchanged report) are not a successful check: use the fallback.
     if (report?.kind !== "full" || !Array.isArray(report.items)) throw new Error("invalid diagnostic report")
 
     const errors = report.items.filter((d: { severity?: number }) => (d.severity ?? 1) === 1)
+    if (virtual === undefined || !errors.length) entry.seen.add(dir)
     return errors.map((d: { range: { start: { line: number; character: number } }; code?: number | string; message: string }) =>
       `${basename(file)}(${d.range.start.line + 1},${d.range.start.character + 1}): error TS${d.code ?? ""}: ${d.message}`).join("\n")
   } catch {
-    server.kill() // a checker that didn't answer is restarted next time
+    if (virtual === undefined) server.kill() // real checks must fall back to a fresh compiler
     return undefined
   } finally {
-    if (checkers.get(tsc) === entry && !server.dead) {
-      entry.idle = setTimeout(() => { if (checkers.get(tsc) === entry) checkers.delete(tsc); server.kill() }, IDLE_MS)
-      entry.idle.unref()
-    }
+    entry.active--
+    idleWhenUnused(tsc, entry)
   }
 }

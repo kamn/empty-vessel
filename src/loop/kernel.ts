@@ -16,7 +16,7 @@ import type { Grants } from "../base/grants"
 import { ActiveAgent, Memory, type Scope, SCOPES } from "../base/memory"
 import { attrsOf, type GraphAdd, GraphMemory } from "../base/graph-memory"
 import { type PastArgs, pastSessions } from "./past"
-import { fillParameters, helpers, systemOneTools, kernelImports, libraryDir, loadLibrary, loadPool, promote, TSC, usableWith, writeBuiltins } from "./library"
+import { BUILTINS, fillParameters, helpers, systemOneTools, kernelImports, libraryDir, loadLibrary, loadPool, promote, TSC, usableWith, writeBuiltins } from "./library"
 import { record } from "./pool"
 import { kernelSources, sourceTools } from "./sources"
 import type { KernelArgs } from "../system-two/systemtwo"
@@ -299,11 +299,11 @@ export const makeKernelHook = (ctx: Ctx, services: Context.Context<Needs>, trial
   mkdirSync(`${ctx.session.dir}/kernel`, { recursive: true })
   const g = ctx.config.kernel.tools // what this kernel grants: the built-ins it exports and provides, the tools it offers
   const builtins = writeBuiltins(`${ctx.session.dir}/kernel/builtins.ts`, libraryDir(process.cwd()), g) // empty-vessel's built-ins and the library
-  const kernel = Context.get(services, Kernel).open({ dir: `${ctx.session.dir}/kernel`, builtins, tsc: TSC, sources: g.sources ? kernelSources() : [] })
+  const kernel = Context.get(services, Kernel).open({ dir: `${ctx.session.dir}/kernel`, builtins, preload: BUILTINS, tsc: TSC, sources: g.sources ? kernelSources() : [] })
   const host = makeHost(ctx, services)
 
   // A code cell, or a text cell (name + text).
-  return (args: typeof KernelArgs.Type) => {
+  const run = (args: typeof KernelArgs.Type) => {
     // Capture successful loads independently of the cell's return value (even if it discards them).
     const skills: string[] = []
     const cellHost = { ...host, skill: (arg: unknown) => host.skill!(arg).pipe(Effect.tap((content) => Effect.sync(() => { skills.push(String(content)) }))) }
@@ -318,4 +318,6 @@ export const makeKernelHook = (ctx: Ctx, services: Context.Context<Needs>, trial
     })
     return cell.pipe(Effect.tap(recordUse), Effect.map((r) => [describeCell(r), ...(skills.length ? [KERNEL_PASSTHROUGH, ...skills] : [])].join("\n")), Effect.catch((e) => Effect.succeed(`the kernel failed: ${e}`)), Effect.provideContext(services))
   }
+
+  return Object.assign(run, { close: kernel.close })
 }

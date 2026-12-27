@@ -188,6 +188,12 @@ Preview without execution: `bun src/main.ts guard --policy no-absolute-rm --comm
 The bundled `jev-guard` also accepts a policy prompt and requires confident Jev approval.
 See [ActionGuard configuration and limits](docs/action-guard.md).
 
+## Kernel warmup
+
+While System Two is thinking, the kernel starts two fresh Bun workers, loads the trusted runtime in each, and asks TypeScript to check an in-memory file. Each real cell still gets its own type check and a worker that has never run another cell. The worker loads the granted tools and user library only when the checked cell runs. Unused workers stop when the turn ends or after one minute idle.
+
+This trades some CPU and memory during model calls for less waiting when a cell arrives. Run `bun scripts/profile-kernel-warmup.ts` to compare against a single spare worker. The benchmark measures immediate execution and a 300 ms head start separately, with no model or external tools.
+
 ## Secret check
 
 A pre-commit hook (`.githooks/pre-commit`) runs [gitleaks](https://github.com/gitleaks/gitleaks) on the staged changes

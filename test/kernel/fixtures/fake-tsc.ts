@@ -21,6 +21,7 @@ for await (const chunk of Bun.stdin.stream()) {
     if (buffer.length < head + 4 + length) break
     const message = JSON.parse(buffer.subarray(head + 4, head + 4 + length).toString())
     buffer = buffer.subarray(head + 4 + length)
+    if (args.includes("--trace")) appendFileSync(`${fallback}.trace`, `${JSON.stringify(message)}\n`)
     if (message.id === undefined) continue
 
     const result = message.method === "initialize" ? { capabilities: { diagnosticProvider: { interFileDependencies: false, workspaceDiagnostics: false } } } : JSON.parse(report!)

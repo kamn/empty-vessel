@@ -71,6 +71,21 @@ const perform = async (action: unknown, layer: unknown) => {
 const onMessage = async (e: MessageEvent) => {
   if (!e.isTrusted) return
   const message = e.data
+  if (message.type === "preload") {
+    // Load only the trusted runtime. Resolve the generated module to warm Bun's directory
+    // cache, but leave its grants and user library unevaluated until the checked cell runs.
+    try {
+      await import(message.file)
+
+      if (message.builtins) {
+        const path = Bun.resolveSync(message.builtins, dir)
+        // Bun looks up both paths for symlinked session folders (e.g. /var and /private/var).
+        if (path !== message.builtins) Bun.resolveSync(path, dir)
+      }
+    } catch {} // Best effort. The real import reports errors to the caller.
+
+    return
+  }
   if (message.type === "reply") return answer(message)
   if (message.type === "stop") {
     if (running) await Effect.runPromise(Fiber.interrupt(running))

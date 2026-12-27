@@ -78,7 +78,7 @@ export function simulation(fixtures: Fixture[], record: (line: string) => void =
       return entry
     })
   const kernel: KernelService = {
-    open: () => ({ cells: () => cells, run: (code) => cell("code", code), text: cell }),
+    open: () => ({ cells: () => cells, run: (code) => cell("code", code), text: cell, close: () => {} }),
     exec: (cmd) =>
       Effect.sync(() => {
         const r = respond("shell", cmd)
