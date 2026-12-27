@@ -26,7 +26,7 @@ export const CurrentSession = Context.Reference<SessionHandle | undefined>("empt
 // actions (System One's line for a turn), given (a file System Two was given), size (the thread's size), resumed,
 // code (a piece of code System Two declared), shown (the library tools on System One's shortlist this turn), tools (a library tool handed to System One).
 const ROLES = ["usage", "skill", "project", "resumed", "systemTwo", "agent", "user", "assistant", "spawn", "result", "decision", "step", "command", "check", "review", "compact",
-  "thread", "stash", "actions", "given", "size", "code", "shown", "tools", "steer", "scope", "flag", "memory", "forked", "checkpoint", "undone", "call", "effect", "restart", "parked", "graph"] as const
+  "thread", "stash", "actions", "given", "size", "code", "shown", "tools", "steer", "scope", "flag", "memory", "forked", "checkpoint", "undone", "call", "effect", "restart", "parked", "graph", "pulled", "correction", "pruned", "asked"] as const
 type Role = typeof ROLES[number]
 const known = new Set<string>(ROLES)
 // steer: what the user typed mid-run, as System Two got it; scope: the note System Two got when its changes reached
@@ -36,7 +36,10 @@ const known = new Set<string>(ROLES)
 // it went (`outcome`, same `id`): an intent with no outcome may have run (src/tools/kernel-service.ts, EFFECTS);
 // restart: a turn a restart cut short goes on (its message: src/loop/resume.ts, unfinishedTurn); parked: a turn that kept
 // crashing is set aside until the user retries it (empty-vessel-agent's core-worker.ts); graph: a graph built-in a cell
-// called (graph.add …, src/loop/kernel.ts graphCall)
+// called (graph.add …, src/loop/kernel.ts graphCall); pulled: how many memory facts System One kept for the turn, of how
+// many (`of`); correction: whether it judged the message a correction of the agent (yes or no, `confidence`);
+// pruned: how many parts of a long output it hid, of how many (`of`); asked: how many of System Two's questions (`of`) it
+// answered unsurely
 
 // Extra fields per entry type: `child` on spawn/result (the sub-agent's id = subfolder name),
 // `confidence` and `done` on decision (how sure System One was; how likely the goal is already achieved),

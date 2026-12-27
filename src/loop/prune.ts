@@ -38,5 +38,6 @@ export const makePrune = (ctx: Ctx) => (command: string, output: string) =>
 
     const keep = chunks.map((_, i) => i === 0 || i === chunks.length - 1 || (answers[`c${i}`] ?? 1) >= HIDE_BELOW)
     yield* Effect.logDebug(`system one pruned ${JSON.stringify({ command: command.slice(0, 200), lines: chunks.flat().length, chunks: chunks.length, hidden: keep.filter((k) => !k).length })}`)
+    yield* ctx.session.record("pruned", String(keep.filter((k) => !k).length), { of: keep.length }).pipe(Effect.ignore)
     return stitch(chunks, keep)
   })

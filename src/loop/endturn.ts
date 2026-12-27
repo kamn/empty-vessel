@@ -90,9 +90,11 @@ const nudge = (ctx: Ctx, state: TurnState, reply: string) =>
 
     const earlier = ctx.conversation.history.at(-1)
     const asked = earlier && (yield* timed(ctx, "systemOne", ctx.systemOne.judge({ earlier: `User: ${earlier.user.slice(0, 500)} → answered: ${earlier.answer.slice(0, 500)}`, message: ctx.input.slice(0, 1000) }, CORRECTION))).result.answers
+    const corrected = (asked?.corrected ?? 0) >= REVIEW_AT
+    if (asked) yield* ctx.session.record("correction", corrected ? "yes" : "no", { confidence: asked.corrected ?? 0 })
     const store = yield* Store
     const signals = learningSignals(logEntries(yield* store.get(`${ctx.session.key}/main.jsonl`)))
-    const report: TurnReport = { userTurns: 1, toolIterations: state.work.length, signals, corrected: (asked?.corrected ?? 0) >= REVIEW_AT }
+    const report: TurnReport = { userTurns: 1, toolIterations: state.work.length, signals, corrected }
 
     const agent = (yield* TurnReports).report
     if (agent) return yield* agent(report)

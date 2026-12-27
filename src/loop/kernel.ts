@@ -16,6 +16,7 @@ import type { Grants } from "../base/grants"
 import { ActiveAgent, Memory, type Scope, SCOPES } from "../base/memory"
 import { attrsOf, type GraphAdd, GraphMemory } from "../base/graph-memory"
 import { type PastArgs, pastSessions } from "./past"
+import { verdictFor } from "../tools/judge-rules"
 import { BUILTINS, fillParameters, helpers, systemOneTools, kernelImports, libraryDir, loadLibrary, loadPool, promote, TSC, usableWith, writeBuiltins } from "./library"
 import { record } from "./pool"
 import { kernelSources, sourceTools } from "./sources"
@@ -69,7 +70,15 @@ export const makeHost = (ctx: Ctx, services: Context.Context<Needs>, home = EMPT
     systemOne: (arg: unknown) => {
       const { evidence, questions } = arg as { evidence: unknown; questions: Record<string, { question: string; options: Record<string, string> }> }
       // A short goal, not the whole task: System One answers questions about this evidence (it judged "done" against the literal goal before).
-      return timed(ctx, "systemOne", ctx.systemOne.decide({ goal: "Answer the questions about this evidence", evidence }, questions)).pipe(Effect.map(({ result }) => result.answers))
+      return timed(ctx, "systemOne", ctx.systemOne.decide({ goal: "Answer the questions about this evidence", evidence }, questions)).pipe(
+        Effect.map(({ result }) => result.answers),
+        Effect.tap((answers) => {
+          const unsure = Object.entries(questions).filter(([k, q]) => {
+            const { unclear: _, ...own } = q.options, a = answers[k]
+            return !a || verdictFor(a.choice, a.confidence, own) === "unsure"
+          })
+          return ctx.session.record("asked", String(unsure.length), { of: Object.keys(questions).length }).pipe(Effect.ignore)
+        }))
     },
     // judge's re-check of the answers System One couldn't settle: one direct model call with the same evidence.
     recheck: (arg: unknown) => {

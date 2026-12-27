@@ -196,6 +196,7 @@ const runTurn = (session: SessionHandle, input: string, depth: number, conversat
 
     // What memory holds for this goal, as System One judges it: once, before its first decision (src/loop/pull.ts).
     state.pulled = yield* pull(ctx, input)
+    if (state.pulled) yield* session.record("pulled", String(state.pulled.picked.length), { of: state.pulled.shown.length }) // how many facts it kept
 
     const pool = loadPool(dir).filter(usable)
     const trial = (kind: "systemOne" | "systemTwo", n: number) => choose(pool.filter((e) => e.for === kind), known, n, config.adoption.sampler, config.adoption.reward)
