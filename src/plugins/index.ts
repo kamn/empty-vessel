@@ -27,6 +27,9 @@ import { loadOutside } from "./outside"
 export { listModels } from "./openai/setup"
 export { cachedModels as codexModels } from "./codex/config"
 export { DEFAULT_BASE_URL } from "./openai/config"
+// For what a client shows of System One (src/system-one-guide.ts): what each step asks, and the guard's answers.
+export { DONE, NEXT } from "./jev/jev"
+export { APPROVAL } from "./jev-guard"
 
 // The plugins bundled with empty-vessel, and which of them the config picks. The only file that
 // knows the list: the core uses the contracts (src/base/plugin.ts and the services it names), a plugin never imports

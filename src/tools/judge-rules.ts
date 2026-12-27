@@ -9,7 +9,7 @@ export const UNCLEAR = "The evidence shown doesn't settle it, or answering needs
 // separates right from wrong (product_matching, 120 pairs: below 0.5, 5 of 14 right; 0.5 and up, 100 of 106).
 // Never a bar on longer lists or scales: on a 0-4 rating System One's confidence (Jev's, measured) is 0.2-0.4 even within one point, and a bar
 // (System Two's own sure: 0.7, since removed) threw most good ratings away. Fixed here, not chosen by System Two.
-const DOUBTFUL_BELOW = 0.5
+export const DOUBTFUL_BELOW = 0.5
 export const verdictFor = (choice: string, confidence: number, options: Readonly<Record<string, string>>) =>
   !(choice in options) ? "unsure"
   : Object.keys(options).length <= 3 && confidence < DOUBTFUL_BELOW ? "unsure"

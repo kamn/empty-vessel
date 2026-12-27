@@ -6,10 +6,10 @@ import { type Ctx, timed } from "./turnkit"
 // The turn-start pull (KTD12): once per turn, before System One's first decision, the active memory's candidate facts
 // for the goal, scored by System One in one call (as gather scores files: src/system-one/explore.ts); the ones it keeps
 // go into its own view and System Two's first prompt for the whole turn, never the briefing (cached once per conversation).
-const MAX_CANDIDATES = 40 // shown to System One in its one call
-const KEEP_AT = 0.6 // as gather's PICK_AT
-const MAX_FACTS = 12
-const MAX_CHARS = 2000
+export const MAX_CANDIDATES = 40 // shown to System One in its one call
+export const KEEP_AT = 0.6 // as gather's PICK_AT
+export const MAX_FACTS = 12
+export const MAX_CHARS = 2000
 const NEVER = new Set(["existence", "observation"]) // what a fact's kind says isn't worth a turn's attention
 
 export type Pulled = { readonly shown: ReadonlyArray<string>; readonly picked: ReadonlyArray<PullCandidate> }

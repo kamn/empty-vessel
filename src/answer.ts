@@ -187,7 +187,7 @@ export const modelCommand = <R>(session: SessionHandle, conversation: Conversati
 // descriptions, or none ("root": empty-vessel as itself, the default). Picked surely enough (the agent's confidence), the
 // next turns run with its config (grants narrowed: childConfig), its System Two and its instructions, and the session
 // records it. Per conversation for now: switching mid-conversation is still to be designed.
-const ROOT = "None of the others fits: general work, done as empty-vessel itself"
+export const ROOT = "None of the others fits: general work, done as empty-vessel itself"
 export const pickAgent = <R>(session: SessionHandle, conversation: Conversation, input: string, services: Context.Context<R | Config | SystemOne>, home?: string, owner?: ModelOwner) =>
   Effect.gen(function* () {
     const agents = listAgents(home)

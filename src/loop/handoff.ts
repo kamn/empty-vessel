@@ -8,7 +8,7 @@ import type { Handoff, ToolCall, YieldArgs } from "../system-two/systemtwo"
 import { type Ctx, timed, type TurnState } from "./turnkit"
 
 // What System One decides when System Two yields a check to it.
-const CHECK = {
+export const CHECK = {
   passed: "The check succeeded: e.g. every test passes, exit code 0, no errors",
   failed: "The command ran and reported problems: failing tests, errors in the code",
   broken: "The command itself didn't run: command not found, bad arguments, missing file, no tests matched",
@@ -36,7 +36,7 @@ export const verdictOf = (choice: string, output: string) =>
 
 // How sure System One must be of a pass to end the turn for System Two; below it, the output goes back and System Two
 // answers itself. ponytail: fixed; Jev at 0.95 and up is almost always right (kernel instructions), tune from the logs.
-const SURE = 0.8
+export const SURE = 0.8
 
 // The end of a check's output (where test runners put their totals), shown under a finishing answer.
 const tail = (output: string, lines = 12, chars = 1200) => output.trim().split("\n").filter((l) => l.trim()).slice(-lines).join("\n").slice(-chars)

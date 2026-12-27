@@ -22,6 +22,12 @@ const JevChoices = Schema.Struct({
   usage: Schema.Struct({ input_tokens: Schema.Number, output_tokens: Schema.Number }),
 })
 
+// What's asked at each step, beside the options' own descriptions.
+// The guard against loops: a step that failed or found nothing will do the same again with the same goal.
+export const NEXT = "What should the agent do next? If a step already failed or found nothing, " +
+  "choosing the same option again for the same goal gives the same result: choose a different option."
+export const DONE = "Is the goal already achieved by the steps taken so far?"
+
 // Real System One: one Jev call per step, two questions answered in parallel (API: docs.typesafe.ai/api.md).
 // Another service with the same format (OpenRouter's /decisions) takes its own url, model and provider routing.
 export const makeJevSystemOne = (apiKey: Redacted.Redacted<string>, at: { readonly url?: string; readonly model?: string; readonly provider?: Readonly<Record<string, unknown>> } = {}) =>
@@ -91,14 +97,12 @@ export const makeJevSystemOne = (apiKey: Redacted.Redacted<string>, at: { readon
             questions: {
               next: {
                 type: "choice",
-                // The guard against loops: a step that failed or found nothing will do the same again with the same goal.
-                instructions: "What should the agent do next? If a step already failed or found nothing, " +
-                  "choosing the same option again for the same goal gives the same result: choose a different option.",
+                instructions: NEXT,
                 criteria: options,
               },
               done: {
                 type: "noul",
-                instructions: "Is the goal already achieved by the steps taken so far?",
+                instructions: DONE,
                 criteria: { true: "The steps' results complete the goal", false: "More work is needed, or nothing has been done yet" },
               },
             },

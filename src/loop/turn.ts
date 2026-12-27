@@ -28,13 +28,13 @@ import { CHAT_EXCHANGES, startChatTurn, systemEntry, freshSession, needsSystemTw
 import { ActiveAgent, Memory } from "../base/memory"
 import { Timers } from "./jobs"
 
-const DONE_AT = 0.5 // ponytail: fixed; tune from logged decisions once we have evals
-const VETO_BELOW = 0.15 // after System Two answers, the turn ends unless System One is sure it isn't done
-const SURE_AT = 0.5 // below this, System One's pick goes to System Two instead (unsure means likely wrong, e.g. repeating a failed step)
+export const DONE_AT = 0.5 // ponytail: fixed; tune from logged decisions once we have evals
+export const VETO_BELOW = 0.15 // after System Two answers, the turn ends unless System One is sure it isn't done
+export const SURE_AT = 0.5 // below this, System One's pick goes to System Two instead (unsure means likely wrong, e.g. repeating a failed step)
 // A library pick runs a tool on the goal, so it needs more: System One (measured on Jev) is right 98% of the time at 0.95 and up, 55-76%
 // between 0.5 and 0.95. Between SURE_AT and this, System One is asked once more
 // (confirmPick); below SURE_AT, System Two takes the step.
-const LIBRARY_SURE_AT = 0.95
+export const LIBRARY_SURE_AT = 0.95
 
 // A library pick System One wasn't sure of: one yes/no question about just that tool. Two options is where System One's confidence
 // is known to hold (product_matching: 100 of 106 right at 0.5 and up), and the doubt rule makes "unsure" a no.

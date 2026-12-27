@@ -16,14 +16,14 @@ import { askAfterTurn, shouldAsk } from "./adopt"
 import { type Ctx, timed, type TurnState, unseenBySystemTwo } from "./turnkit"
 
 // After a turn in which System Two worked, System One decides whether it's worth a review (the reviewer is the expensive part).
-const REVIEW = {
+export const REVIEW = {
   tooling: { question: "Did the agent need failed attempts before a command or check worked?", yes: "Something only worked after failing first", no: "Everything worked on the first try" },
   repeats: { question: "Did the same command or check fail more than once?", yes: "Something failed more than once", no: "No repeated failures" },
   open: { question: "Does the answer mention something left undone or out of scope?", yes: "Something was left open", no: "Everything asked for was done" },
 }
-const REVIEW_AT = 0.5
+export const REVIEW_AT = 0.5
 // Memory nudges' one System One question per user turn (KTD18).
-const CORRECTION = { corrected: { question: "Does this message correct the agent's earlier answer or approach?", yes: "It corrects or redirects what the agent said or did", no: "It's a new request, a follow-up, or thanks" } }
+export const CORRECTION = { corrected: { question: "Does this message correct the agent's earlier answer or approach?", yes: "It corrects or redirects what the agent said or did", no: "It's a new request, a follow-up, or thanks" } }
 
 // Where a user turn's report goes: the background agent's worker sends it with the reply (the agent counts it and
 // queues the review run, KTD18). Without the agent (the plain TUI, -p) it's counted here, in the home's nudge.json.

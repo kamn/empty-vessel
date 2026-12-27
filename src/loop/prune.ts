@@ -21,19 +21,22 @@ export const stitch = (chunks: ReadonlyArray<ReadonlyArray<string>>, keep: Reado
   return out.join("\n")
 }
 
+export const HIDE_BELOW = 0.3
+export const LINES = { yes: "Useful: failures, errors, results, or what the goal is about", no: "Noise: passing tests, progress lines, unrelated output" }
+
 // Long command output: System One scores each chunk and hides the ones it's sure don't help the goal.
-// Conservative (hides only below 0.3), and the first and last chunks (the command's start, its verdict) always stay.
+// Conservative (hides only below HIDE_BELOW), and the first and last chunks (the command's start, its verdict) always stay.
 export const makePrune = (ctx: Ctx) => (command: string, output: string) =>
   Effect.gen(function* () {
     const chunks = chunk(output.split("\n"))
     const questions = Object.fromEntries(chunks.map((c, i) => [`c${i}`, {
       question: `Would the agent need these lines from the output of \`${command.slice(0, 200)}\` to reach the goal?\n${c.join("\n")}`,
-      yes: "Useful: failures, errors, results, or what the goal is about", no: "Noise: passing tests, progress lines, unrelated output",
+      ...LINES,
     }]))
 
     const { result: { answers } } = yield* timed(ctx, "systemOne", ctx.systemOne.judge({ goal: ctx.input.slice(0, 1000) }, questions))
 
-    const keep = chunks.map((_, i) => i === 0 || i === chunks.length - 1 || (answers[`c${i}`] ?? 1) >= 0.3)
+    const keep = chunks.map((_, i) => i === 0 || i === chunks.length - 1 || (answers[`c${i}`] ?? 1) >= HIDE_BELOW)
     yield* Effect.logDebug(`system one pruned ${JSON.stringify({ command: command.slice(0, 200), lines: chunks.flat().length, chunks: chunks.length, hidden: keep.filter((k) => !k).length })}`)
     return stitch(chunks, keep)
   })

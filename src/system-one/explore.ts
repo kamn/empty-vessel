@@ -66,12 +66,12 @@ const searchHits = (root: string, words: ReadonlyArray<string>) =>
     return [...count].filter(([, n]) => n >= 2).sort((a, b) => b[1] - a[1]).slice(0, MAX_HITS).map(([f, n]) => ({ path: f, n }))
   })
 
-const OPEN_AT = 0.5 // a folder or file below this isn't worth a look
-const PICK_AT = 0.6 // a peeked file needs this to go in the pack
+export const OPEN_AT = 0.5 // a folder or file below this isn't worth a look
+export const PICK_AT = 0.6 // a peeked file needs this to go in the pack
 const PEEK_LINES = 100 // the first 30 lines are often only imports and constants (16 calls, 30 → 100 lines found 68% → 75% in dayjs)
 const PEEK_BATCH = 8 // files peeked per System One call
-const MAX_CALLS = 16 // ponytail: fixed; one call ≈ 0.15s. At 8, 92 of 104 Multi-SWE tasks ran out
-const BUDGET_BYTES = 50_000
+export const MAX_CALLS = 16 // ponytail: fixed; one call ≈ 0.15s. At 8, 92 of 104 Multi-SWE tasks ran out
+export const BUDGET_BYTES = 50_000
 
 type Item = { readonly entry: Entry; score: number; peeked: boolean }
 
