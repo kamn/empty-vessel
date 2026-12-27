@@ -1,4 +1,4 @@
-# empty-vessel core 0.0.45
+# empty-vessel core 0.0.46
 # Written by scripts/core-api.ts; checked by test/core-api.test.ts. Edit src/host.ts, not this.
 
 ## ActionGuardFromConfig (src/plugins/index)
@@ -542,25 +542,23 @@ export declare class SystemOne extends SystemOne_base {
 }
 // names types the core doesn't export: Tokens
 
-## SystemOneDecision (src/system-one-guide)
-export type SystemOneDecision = {
-    readonly title: string;
-    readonly about: string;
-    readonly choices: ReadonlyArray<{
-        readonly name: string;
-        readonly when: string;
-        readonly tag?: string;
-    }>;
-    readonly rules: ReadonlyArray<string>;
-    readonly off?: string;
-};
-
 ## SystemOneFromConfig (src/plugins/index)
 export declare const SystemOneFromConfig: Layer.Layer<SystemOne, ConfigError, Config>;
 // names types the core doesn't export: ConfigError
 
 ## systemOneGuide (src/system-one-guide)
-export declare const systemOneGuide: (project: string, home?: string) => Effect.Effect<ReadonlyArray<SystemOneDecision>, never, Config>;
+export declare const systemOneGuide: (project: string, home?: string) => Effect.Effect<ReadonlyArray<SystemOneNode>, never, Config>;
+
+## SystemOneNode (src/system-one-guide)
+export type SystemOneNode = {
+    readonly label: string;
+    readonly level?: string;
+    readonly does?: "acts" | "asks" | "systemTwo" | "nothing";
+    readonly about?: string;
+    readonly rules?: ReadonlyArray<string>;
+    readonly open?: boolean;
+    readonly branches?: ReadonlyArray<SystemOneNode>;
+};
 
 ## SystemTwoLayers (src/loop/systems)
 export declare const SystemTwoLayers: Layer.Layer<Fill | Reviewer | SystemTwo, ConfigError | PluginError, Config>;
@@ -604,6 +602,9 @@ export type TimerService = {
     readonly cancel: (id: string) => Effect.Effect<string, Error>;
     readonly machine?: (task: MachineTask) => Effect.Effect<string, Error>;
 };
+
+## TURNED_OFF (src/system-one-guide)
+export declare const TURNED_OFF = "Turned off";
 
 ## TurnReport (src/loop/signals)
 export type TurnReport = Readonly<{
