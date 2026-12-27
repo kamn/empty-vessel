@@ -61,26 +61,31 @@ export const systemOneGuide = (project: string, home?: string): Effect.Effect<Re
       rules: ["If you choose a skill yourself, the first step goes straight to System Two.", `A turn has at most ${config.maxSteps} steps.`],
       branches: [
         { label: "Hand to System Two", level: `or ${under(SURE_AT)} on anything`, does: systemTwo, about: OPTIONS.escalate },
-        config.kernel.tools.files === "none" ? { label: "Gather files", does: nothing, about: "The agent can’t read files." } : {
-          label: "Gather files", level: from(SURE_AT), about: OPTIONS.gather, rules: [`It stops after ${MAX_CALLS} looks or ${count(BUDGET_BYTES / 1000)} KB of files.`],
+        {
+          label: "Run a tool", open: true,
           branches: [
-            { label: "Open a folder or file", level: from(OPEN_AT), does: acts, about: "It scores folders and files by how much the goal needs them." },
-            { label: "Keep it after a first look", level: from(PICK_AT), does: acts, about: "It reads a file’s first lines, then scores it again." },
+            { label: "Run it", does: acts, open: true, branches: [
+              config.kernel.tools.files === "none" ? { label: "Gather files", does: nothing, about: "The agent can’t read files." } : {
+                label: "Gather files", level: from(SURE_AT), does: acts, about: OPTIONS.gather, rules: ["It only reads, so it needs less certainty than a learned tool.", `It stops after ${MAX_CALLS} looks or ${count(BUDGET_BYTES / 1000)} KB of files.`],
+                branches: [
+                  { label: "Open a folder or file", level: from(OPEN_AT), does: acts, about: "It scores folders and files by how much the goal needs them." },
+                  { label: "Keep it after a first look", level: from(PICK_AT), does: acts, about: "It reads a file’s first lines, then scores it again." },
+                ],
+              },
+              ...(tools.length ? [{
+                label: "Learned tools", level: from(LIBRARY_SURE_AT), does: acts, about: `Tools the agent wrote for this project, each for one kind of request. It can choose from ${tools.length === 1 ? "one tool" : `${tools.length} tools`}.`,
+                rules: [
+                  "A tool that already ran this turn isn’t offered again.",
+                  ...(learned.length > SHOW ? [`With more than ${SHOW} learned tools, only the best ${SHOW} that score at least ${pct(SHOW_AT)} for the request are offered.`] : []),
+                  ...(trial.length ? [`At most ${config.adoption.offerSystemOne} tools on trial are offered each turn.`] : []),
+                ],
+                branches: tools,
+              } satisfies SystemOneNode] : []),
+            ] },
+            ...(tools.length ? [{ label: "Ask again: does it fit?", level: `a learned tool at ${pct(SURE_AT)} to ${pct(LIBRARY_SURE_AT)}`, does: asks, about: "It’s asked one yes-or-no question about just that tool.",
+              branches: [{ label: "Yes: run it", does: acts }, { label: "Anything else", level: "System Two takes the step", does: systemTwo }] } satisfies SystemOneNode] : []),
           ],
         },
-        ...(tools.length ? [{
-          label: "Run a tool", open: true, about: "Tools the agent wrote for this project, each for one kind of request.",
-          rules: [
-            "A tool that already ran this turn isn’t offered again.",
-            ...(learned.length > SHOW ? [`With more than ${SHOW} learned tools, only the best ${SHOW} that score at least ${pct(SHOW_AT)} for the request are offered.`] : []),
-            ...(trial.length ? [`At most ${config.adoption.offerSystemOne} tools on trial are offered each turn.`] : []),
-          ],
-          branches: [
-            { label: "Run it", level: from(LIBRARY_SURE_AT), does: acts, about: `It can choose from ${tools.length === 1 ? "one tool" : `${tools.length} tools`}.`, branches: tools },
-            { label: "Ask again: does it fit?", level: `${pct(SURE_AT)} to ${pct(LIBRARY_SURE_AT)}`, does: asks, about: "It’s asked one yes-or-no question about just that tool.",
-              branches: [{ label: "Yes: run it", does: acts }, { label: "Anything else", level: "System Two takes the step", does: systemTwo }] },
-          ],
-        } satisfies SystemOneNode] : []),
       ],
     },
     {
